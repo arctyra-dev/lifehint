@@ -99,10 +99,11 @@ describe.skipIf(!url)("worker persisted binding",()=>{
     await db`insert into public.sleep_sessions(user_id,night_date,start_at,end_at,duration_seconds,source,source_provider,external_id,local_time_zone) values(${owner},'2026-10-11','2026-10-10T21:00:00Z','2026-10-11T05:00:00Z',28800,'{"provider":"garmin"}','garmin','synthetic:weather-night','Europe/Oslo')`;
     const [nightEntry]=await db`insert into public.daily_entries(user_id,date,kind,place_id,place_version_id) values(${owner},'2026-10-11','night',${place.id},${version.id}) returning id`;
     const requests:{path:string;window:string|null}[]=[];
+    let pressure=1001;
     const observations=Array.from({length:12},(_,hour)=>({sourceId:"SN_SYNTHETIC:0",referenceTime:new Date(Date.parse("2026-10-10T18:00:00Z")+hour*3600000).toISOString(),observations:[{elementId:"air_temperature",value:10,unit:"degC"},{elementId:"cloud_area_fraction",value:50,unit:"%"},{elementId:"sum(precipitation_amount PT1H)",value:0,unit:"mm"},{elementId:"wind_speed",value:2,unit:"m/s"}]}));
     vi.stubGlobal("fetch",async(input:RequestInfo|URL)=>{
       const query=new URL(String(input));requests.push({path:query.pathname,window:query.searchParams.get("referencetime")??query.searchParams.get("validtime")});
-      const data=query.pathname==="/sources/v0.jsonld"?[{id:"SN_SYNTHETIC",name:"Syntetisk stasjon",geometry:{coordinates:[6,5]}}]:query.pathname==="/observations/v0.jsonld"?observations:[];
+      const data=query.pathname==="/sources/v0.jsonld"?[{id:"SN_SYNTHETIC",name:"Syntetisk stasjon",geometry:{coordinates:[6,5]}}]:query.pathname==="/observations/v0.jsonld"?observations.map(row=>({...row,observations:[...row.observations,{elementId:"air_pressure_at_sea_level",value:pressure,unit:"hPa"}]})):[];
       return new Response(JSON.stringify({data}),{status:200});
     });
     try {
@@ -117,6 +118,11 @@ describe.skipIf(!url)("worker persisted binding",()=>{
       const [raw]=await db`select data from public.raw_records where user_id=${owner} and source_provider='frost' and external_id=${`observed:${version.id}:2026-10-11:night`}`;
       expect(raw.data.raw).toHaveLength(12);expect(raw.data.raw[0].referenceTime).toBe("2026-10-10T18:00:00.000Z");
       expect(await db`select id from public.weather_links where user_id=${owner} and entry_id=${nightEntry.id} and weather_snapshot_id=${snapshot.id}`).toHaveLength(1);
+      expect(snapshot.data.airPressure).toBe(1001);
+      pressure=1002;
+      const revised=await claimed("sync_weather",{date:"2026-10-11",kind:"night"});await handleJob(revised,new AbortController().signal);await complete(revised);
+      const revisions=await db`select data from public.weather_snapshots where user_id=${owner} and date='2026-10-11' and place_version_id=${version.id} order by known_at`;
+      expect(revisions.map(row=>row.data.airPressure)).toEqual([1001,1002]);
     } finally {vi.unstubAllGlobals();if(previousClient===undefined)delete process.env.FROST_CLIENT_ID;else process.env.FROST_CLIENT_ID=previousClient;}
   });
 });

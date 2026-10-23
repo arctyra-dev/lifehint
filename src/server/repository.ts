@@ -6,6 +6,8 @@ import { HttpError, assertLocalDate } from "./validation";
 import { jobView } from "./queue";
 import { selectCanonicalActivities,selectCanonicalMetrics,selectCanonicalSleep } from "./source-selection";
 import { invalidateAndScheduleInsightsTx } from "./insight-refresh";
+import { calculateMoon } from "../domain/moon";
+import { stayWeatherWindow } from "../worker/weather-windows";
 
 type Row=Record<string,unknown>;
 const iso=(value:unknown)=>new Date(value as string).toISOString();
@@ -68,12 +70,13 @@ export async function undoEntry(userId:string,id:string,revision:number,requestI
 }
 export async function getDay(userId:string,date:string,kind:EntryKind):Promise<DayView>{
   const db=getDb();
-  const [[entry],metrics,sleep,activities,events]=await Promise.all([
+  const [[entry],metrics,sleep,activities,events,[zoneContext]]=await Promise.all([
     db`select * from public.daily_entries where user_id=${userId} and date=${date} and kind=${kind}`,
     db`select * from public.daily_metrics where user_id=${userId} and date=${date}`,
     db`select * from public.sleep_sessions where user_id=${userId} and night_date=${date}`,
     db`select * from public.activities where user_id=${userId} and (start_at at time zone local_time_zone)::date=${date} order by start_at`,
-    db`select * from public.health_events where user_id=${userId} and start_date<=${date} and (end_date is null or end_date>=${date})`
+    db`select * from public.health_events where user_id=${userId} and start_date<=${date} and (end_date is null or end_date>=${date})`,
+    db`select p.time_zone,(select v.data->>'timeZone' from public.daily_entries e join public.place_versions v on v.user_id=e.user_id and v.id=e.place_version_id where e.user_id=p.user_id and e.date=${date} and e.kind=${kind}) as entry_time_zone from public.profiles p where p.user_id=${userId}`
   ]);
   const chosenSleep=selectCanonicalSleep(sleep.map(r=>({...r.data,id:r.id,nightDate:dateString(r.night_date),startAt:r.start_at?iso(r.start_at):null,endAt:r.end_at?iso(r.end_at):null,durationSeconds:r.duration_seconds,score:r.score,source:{...r.source,knownAt:iso(r.known_at)}})));
   const measuredWindow=kind==="night"&&chosenSleep?.startAt&&chosenSleep.endAt&&Date.parse(chosenSleep.endAt)>Date.parse(chosenSleep.startAt);
@@ -89,7 +92,13 @@ export async function getDay(userId:string,date:string,kind:EntryKind):Promise<D
           and s.start_at<=case when ${kind}='night' then coalesce(${nightStart}::timestamptz,((${date}::date-1)+time '18:00') at time zone (v.data->>'timeZone')) else ${date}::date::timestamp at time zone (v.data->>'timeZone') end
           and (s.end_at is null or s.end_at>=case when ${kind}='night' then coalesce(${nightEnd}::timestamptz,(${date}::date+time '12:00') at time zone (v.data->>'timeZone')) else (${date}::date+1)::timestamp at time zone (v.data->>'timeZone') end)
       ))) order by case w.data->>'type' when 'manual' then 0 when 'observed' then 1 else 2 end,w.known_at desc limit 1`;
-  return {date,kind,entry:entry?entryView(entry):null,
+  let moonZone=zoneContext?.entry_time_zone??weather[0]?.data?.timeZone;
+  if(!moonZone){
+    const stays=await db`select s.start_at,s.end_at,v.data->>'timeZone' as time_zone from public.stays s join public.place_versions v on v.user_id=s.user_id and v.id=s.place_version_id where s.user_id=${userId} and s.confirmed and s.kind in (${kind},'both') and s.start_at<${date}::date+interval '2 days' and (s.end_at is null or s.end_at>${date}::date-interval '2 days') order by s.start_at desc,s.id`;
+    const measured=nightStart&&nightEnd?{startAt:nightStart,endAt:nightEnd}:null;
+    moonZone=stays.find(stay=>stayWeatherWindow(date,kind,stay.time_zone,{startAt:iso(stay.start_at),endAt:stay.end_at?iso(stay.end_at):null},measured))?.time_zone??zoneContext?.time_zone;
+  }
+  return {date,kind,entry:entry?entryView(entry):null,moon:moonZone?calculateMoon(date,moonZone):null,
     metrics:selectCanonicalMetrics(metrics.map(r=>({...r.data,code:r.code,label:r.label||r.code,value:r.value,unit:r.unit,date:dateString(r.date),source:{...r.source,knownAt:iso(r.known_at)}}))),
     sleep:chosenSleep,
     activities:selectCanonicalActivities(activities.map(r=>({...r.data,id:r.id,name:r.name,type:r.type,startAt:iso(r.start_at),durationSeconds:r.duration_seconds,distanceMeters:r.distance_meters,source:{...r.source,knownAt:iso(r.known_at)}}))),

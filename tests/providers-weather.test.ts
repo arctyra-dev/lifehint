@@ -49,4 +49,64 @@ describe("weather adapters", () => {
     expect(result.stations[0]?.id).toBe("SN-SYNTHETIC");
     expect(result.availability).toHaveLength(1);
   });
+  it("maps forecast sea-level pressure in hPa without changing four-field coverage", async () => {
+    const values = [1012.3, undefined, 0, -12, "1012.3", Infinity];
+    const result = await fetchForecast(coords, { now, fetch: async () => Response.json({ properties: { timeseries: values.map((air_pressure_at_sea_level, index) => ({ time: `2026-10-23T${String(index + 11).padStart(2, "0")}:00:00Z`, data: { instant: { details: { air_temperature: 8, cloud_area_fraction: 75, wind_speed: 2, air_pressure_at_sea_level, air_pressure_at_station_level: 980 } }, next_1_hours: { details: { precipitation_amount: 0 } } } })) } }) });
+    expect(result.snapshots.map(point => point.airPressure)).toEqual([1012.3, null, null, null, null, null]);
+    expect(result.snapshots.every(point => point.coverage === 1)).toBe(true);
+    expect(result.snapshots[0].units.airPressure).toBe("hPa");
+  });
+  it("upgrades fresh legacy server-cache pressure from raw without fetching or changing its dates and expiry", async () => {
+    const cached = await fetchForecast(coords, { now, timeZone: "Pacific/Auckland", fetch: async () => Response.json({ properties: { timeseries: [1012.3, 0, undefined].map((air_pressure_at_sea_level, index) => ({ time: `2026-10-23T${String(index + 11).padStart(2, "0")}:00:00Z`, data: { instant: { details: { air_temperature: 8, air_pressure_at_sea_level } } } })) } }, { headers: { Expires: "Fri, 23 Oct 2026 11:00:00 GMT" } }) });
+    const legacy = JSON.parse(JSON.stringify(cached));
+    for (const point of legacy.snapshots) { delete point.airPressure; delete point.units.airPressure; }
+    const result = await fetchForecast(coords, { now, cached: legacy, fetch: async () => { throw Error("fresh cache must prevent fetch"); } });
+    expect(result.snapshots.map(point => point.airPressure)).toEqual([1012.3, null, null]);
+    expect(result.snapshots.every(point => point.units.airPressure === "hPa")).toBe(true);
+    expect(result.snapshots.map(({ date, coverage, fetchedAt }) => ({ date, coverage, fetchedAt }))).toEqual(cached.snapshots.map(({ date, coverage, fetchedAt }) => ({ date, coverage, fetchedAt })));
+    expect(result.expires).toBe(cached.expires);
+    expect(result.fetchedAt).toBe(cached.fetchedAt);
+    expect(legacy.snapshots[0].airPressure).toBeUndefined();
+  });
+  it("retains upgraded pressure on 304 and treats an absent raw pressure as unknown", async () => {
+    const cached = await fetchForecast(coords, { now: () => new Date("2026-10-23T08:00:00Z"), fetch: async () => Response.json({ properties: { timeseries: [{ time: "2026-10-23T11:00:00Z", data: { instant: { details: { air_temperature: 8, air_pressure_at_sea_level: 1009.5 } } } }, { time: "2026-10-23T12:00:00Z", data: { instant: { details: { air_temperature: 9 } } } }] } }, { headers: { Expires: "Fri, 23 Oct 2026 09:00:00 GMT", "Last-Modified": "Fri, 23 Oct 2026 07:00:00 GMT" } }) });
+    const legacy = JSON.parse(JSON.stringify(cached));
+    for (const point of legacy.snapshots) { delete point.airPressure; delete point.units.airPressure; }
+    let calls = 0;
+    const result = await fetchForecast(coords, { now, cached: legacy, fetch: async (_input, init) => {
+      calls++;
+      expect(new Headers(init?.headers).get("If-Modified-Since")).toBe(cached.lastModified);
+      return new Response(null, { status: 304, headers: { Expires: "Fri, 23 Oct 2026 11:00:00 GMT" } });
+    } });
+    expect(calls).toBe(1);
+    expect(result.snapshots.map(point => point.airPressure)).toEqual([1009.5, null]);
+    expect(result.raw).toEqual(cached.raw);
+    expect(result.expires).toBe("Fri, 23 Oct 2026 11:00:00 GMT");
+  });
+  it("requests only sea-level pressure and maps positive hPa observations without station or QNH fallback", async () => {
+    const requestedElements: string[] = [];
+    const pressureCases = [
+      [{ elementId: "air_pressure_at_sea_level", value: 1008.5, unit: "hPa", qualityCode: 0 }],
+      [{ elementId: "air_pressure_at_sea_level", value: 100850, unit: "Pa", qualityCode: 0 }],
+      [{ elementId: "air_pressure_at_sea_level", value: 0, unit: "hPa", qualityCode: 0 }],
+      [{ elementId: "air_pressure_at_sea_level", value: -3, unit: "hPa", qualityCode: 0 }],
+      [{ elementId: "air_pressure_at_sea_level", value: "1008.5", unit: "hPa", qualityCode: 0 }],
+      [{ elementId: "air_pressure_at_sea_level", value: 1008.5, unit: "hPa", qualityCode: 5 }],
+      [{ elementId: "air_pressure_at_station_level", value: 980, unit: "hPa", qualityCode: 0 }, { elementId: "air_pressure_at_sea_level_qnh", value: 1010, unit: "hPa", qualityCode: 0 }],
+      [],
+    ];
+    const result = await fetchHistoricalWeather(coords, { startAt: "2026-10-22T00:00:00Z", endAt: "2026-10-23T00:00:00Z" }, "synthetic-client", { now, fetch: async input => {
+      const url = new URL(String(input));
+      if (url.pathname.includes("sources")) return Response.json({ data: [{ id: "SN-SYNTHETIC", name: "Synthetic station" }] });
+      requestedElements.push(url.searchParams.get("elements") ?? "");
+      if (url.pathname.includes("availableTimeSeries")) return Response.json({ data: [] });
+      return Response.json({ data: pressureCases.map((observations, index) => ({ sourceId: "SN-SYNTHETIC:0", referenceTime: `2026-10-22T${String(index).padStart(2, "0")}:00:00Z`, observations: [{ elementId: "air_temperature", value: 5, unit: "degC", qualityCode: 0 }, ...observations] })) });
+    } });
+    expect(requestedElements).toHaveLength(2);
+    expect(requestedElements.every(elements => elements.split(",").includes("air_pressure_at_sea_level"))).toBe(true);
+    expect(requestedElements.some(elements => elements.includes("station_level") || elements.includes("qnh"))).toBe(false);
+    expect(result.snapshots.map(point => point.airPressure)).toEqual([1008.5, null, null, null, null, null, null, null]);
+    expect(result.snapshots.every(point => point.coverage === 0.25)).toBe(true);
+    expect(result.snapshots[0].units.airPressure).toBe("hPa");
+  });
 });

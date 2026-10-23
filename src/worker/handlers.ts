@@ -241,7 +241,7 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
     if(!points.length)continue;
     const temporalCoverage=weatherTemporalCoverage(points,location);
     const point={...points[0],date:locations.date,timeZone:location.data.timeZone,observedLocalDate:points[0].date,kind:location.kind,coverage:points[0].coverage*temporalCoverage,temporalCoverage,observedPoints:new Set(points.map(point=>point.observedAt)).size,placeName:location.data.name??"Valgt sted"};
-    const hash=snapshotInputHash([location.id,location.kind,location.startAt,location.endAt,location.sleepWindow,location.windowSource,point.type,point.observedAt,point.temperature,point.cloudCover,point.precipitation,point.windSpeed,point.stationId,temporalCoverage]);
+    const hash=snapshotInputHash([location.id,location.kind,location.startAt,location.endAt,location.sleepWindow,location.windowSource,point.type,point.observedAt,point.temperature,point.cloudCover,point.precipitation,point.windSpeed,point.airPressure,point.stationId,temporalCoverage]);
     await withActiveJob(job,async tx=>{
       await profileTx(tx,job);
       const provider=isHistorical?"frost":"met";
