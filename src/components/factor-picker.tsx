@@ -31,14 +31,14 @@ export function FactorPicker({ factors, onChange }: { factors: FactorLog[]; onCh
           <strong className="text-sm">{factor.label}</strong>
           <Select value={typeof factor.value === "boolean" ? String(factor.value) : factor.value === null ? "unknown" : "specific"} onValueChange={(value) => update(factor.code, value === "true" ? true : value === "false" ? false : value === "unknown" ? null : "")}>
             <SelectTrigger aria-label={`Verdi for ${factor.label}`}><SelectValue/></SelectTrigger>
-            <SelectContent><SelectGroup><SelectItem value="true">Ja</SelectItem><SelectItem value="false">Nei</SelectItem><SelectItem value="unknown">Ukjent / ikke husket</SelectItem><SelectItem value="specific">Oppgi verdi</SelectItem></SelectGroup></SelectContent>
+            <SelectContent><SelectGroup><SelectItem value="true">Ja</SelectItem><SelectItem value="false">Nei</SelectItem><SelectItem value="unknown">Husker ikke</SelectItem><SelectItem value="specific">Skriv mengde eller detaljer</SelectItem></SelectGroup></SelectContent>
           </Select>
           {typeof factor.value !== "boolean" && factor.value !== null && <Input aria-label={`Detaljer for ${factor.label}`} value={String(factor.value)} onChange={(e) => update(factor.code, e.target.value)} placeholder="Mengde eller annen detalj"/>}
           <Button type="button" variant="ghost" size="sm" onClick={() => onChange(factors.filter((item) => item.code !== factor.code))}>Fjern faktor</Button>
         </PopoverContent>
       </Popover>)}
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogTrigger asChild><Button variant="outline" type="button" size="sm"><Plus data-icon="inline-start"/>Søk / legg til faktor</Button></DialogTrigger>
+        <DialogTrigger asChild><Button variant="outline" type="button" size="sm"><Plus data-icon="inline-start"/>Legg til faktor</Button></DialogTrigger>
         <DialogContent><DialogHeader><DialogTitle>Mulige påvirkningsfaktorer</DialogTitle></DialogHeader><div className="wrap"><Search className="size-4" aria-hidden="true"/><Input className="flex-1" aria-label="Søk etter faktor" placeholder="Mat, koffein, trening, hvile …" value={search} onChange={(e) => setSearch(e.target.value)}/></div>
           <div className="flex max-h-80 flex-col gap-2 overflow-y-auto">{filtered.map((factor) => <Button className="justify-start" key={factor.code} type="button" variant="ghost" onClick={() => add(factor.code, factor.label)}><Plus data-icon="inline-start"/>{factor.label}<span className="ml-auto text-xs text-muted-foreground">{factor.group}</span></Button>)}
             {search.trim() && !DEFAULT_FACTORS.some((factor) => factor.label.toLocaleLowerCase("nb") === search.trim().toLocaleLowerCase("nb")) && <Button variant="secondary" type="button" onClick={() => add(`custom_${crypto.randomUUID()}`, search.trim())}><Plus data-icon="inline-start"/>Legg til «{search.trim()}»</Button>}
@@ -46,6 +46,6 @@ export function FactorPicker({ factors, onChange }: { factors: FactorLog[]; onCh
         </DialogContent>
       </Dialog>
     </div>
-    <FieldDescription>Flere valg: mat, koffein, trening og hvile. Trykk på en valgt faktor for å endre verdi. Ikke valgt betyr ikke fylt ut.</FieldDescription>
+    <FieldDescription>Legg til det som kan ha påvirket deg. Nye faktorer settes til «Ja». Trykk på en faktor for å endre svaret eller legge til detaljer.</FieldDescription>
   </Field>;
 }

@@ -17,7 +17,7 @@ LifeHint bruker app-port **3008**, Supabase API **55321**, Postgres **55322**, S
 
 Bruk `local:setup` for oppstart. Hjelperen setter eksplisitte localhost-bindinger og kontrollerer Docker-portene før den melder klar; Docker Desktop kan ignorere nettverkets standardbinding. Den endrer ingen globale Docker-innstillinger. Hvis en eldre LifeHint-instans bruker andre bindinger, stopp bare LifeHint med `local:stop` og kjør oppsettet på nytt. Data bevares.
 
-`pnpm dev` starter web og en egen køarbeider. Arbeideren må kjøre for synkronisering, tale og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
+`pnpm dev` starter web og en egen køarbeider. Arbeideren må kjøre for synkronisering, teksttolking og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
 
 Ved separat feilsøking starter `pnpm dev:web` bare web med det samme lokale sertifikatet, og `pnpm dev:worker` bare køarbeideren.
 
@@ -41,7 +41,7 @@ Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost
 ## Tilkoblinger og private data
 
 - Garmin Personal-nøkkel legges inn under **Meg** etter fersk innlogging. Den lagres i Supabase Vault, aldri i nettleserlagring. Tilgjengelige målinger avhenger av Personal-APIet. Livsstilsloggføring støttes ikke uten et dokumentert endepunkt. Frakobling ugyldiggjør aktive jobber.
-- OpenAI-nøkkel opprettes gjennom den sikre Platform-flyten og lagres server-side i ignorert `.env.local`. KI krever samtykke. Opptak begrenses til 90 sekunder med faktisk lyddekoding, og slettes etter behandling eller senest etter 24 timer. Transkripsjon kan slettes i appen. Medisinske og tvetydige opplysninger krever gjennomgang.
+- OpenAI-nøkkel opprettes gjennom den sikre Platform-flyten og lagres server-side i ignorert `.env.local`. KI krever samtykke. Førsteutgaven bruker skjema og valgfri teksttolking; taleopptak er satt på vent. Tekst kan lagres automatisk når det er slått på, med kvittering og angre. Medisinske og tvetydige opplysninger krever gjennomgang.
 - MET gir værvarsel. Historiske observasjoner krever `FROST_CLIENT_ID`, stasjonsdekning og et eksplisitt bekreftet sted/tidsrom. Prognose og målt vær vises separat. Nåværende koordinater antas aldri å gjelde historiske datoer.
 - Månedlig intern OpenAI-grense er USD 10 med samtidighetssikre reservasjoner. Leverandørens egen fakturering og datalagringsvilkår gjelder i tillegg. `store:false` er ikke en garanti om null oppbevaring hos leverandøren.
 

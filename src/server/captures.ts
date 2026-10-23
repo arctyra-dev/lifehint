@@ -15,7 +15,7 @@ const dateString = (value: unknown) => value instanceof Date ? value.toISOString
 
 export async function getCapture(userId: string, id: string): Promise<CaptureView> {
   const [row] = await getDb()`select * from public.captures where user_id=${userId} and id=${id}`;
-  if (!row) throw new HttpError(404, "NOT_FOUND", "Opptaket finnes ikke.");
+  if (!row) throw new HttpError(404, "NOT_FOUND", "Registreringsteksten finnes ikke.");
   const items = await getDb()`select data from public.capture_items where user_id=${userId} and capture_id=${id} order by created_at`;
   return { id: row.id, date: dateString(row.date), kind: row.kind, status: row.status, transcript: row.transcript, items: items.map(i => i.data), error: row.error, createdAt: new Date(row.created_at).toISOString(), updatedAt: new Date(row.updated_at).toISOString() };
 }
@@ -53,9 +53,9 @@ export async function applyCaptureItemsTx(tx: Transaction, userId: string, id: s
     return replay.result as { entries: CaptureEntryReceipt[] };
   }
   const [capture] = await tx`select * from public.captures where user_id=${userId} and id=${id} for update`;
-  if (!capture) throw new HttpError(404, "NOT_FOUND", "Opptaket finnes ikke.");
+  if (!capture) throw new HttpError(404, "NOT_FOUND", "Registreringsteksten finnes ikke.");
   const allowed = options.worker ? ["queued", "transcribing", "extracting", "needs_clarification", "saved"] : ["needs_clarification", "saved"];
-  if (!allowed.includes(capture.status)) throw new HttpError(409, "CAPTURE_NOT_READY", "Opptaket er ikke klart for gjennomgang.");
+  if (!allowed.includes(capture.status)) throw new HttpError(409, "CAPTURE_NOT_READY", "Teksten er ikke ferdig behandlet. Vent litt og prøv igjen.");
   const existing = await tx`select * from public.capture_items where user_id=${userId} and capture_id=${id}`;
   const priorReceipts = await captureReceipts(tx, userId, id);
   const groups = new Map<string, Item[]>();
@@ -80,7 +80,7 @@ export async function applyCaptureItemsTx(tx: Transaction, userId: string, id: s
     const previous = priorReceipts.filter(r => r.date === date && r.kind === kind).sort((a,b)=>a.savedRevision-b.savedRevision).at(-1);
     const isOriginal = date === dateString(capture.date) && kind === capture.kind;
     const expected = previous?.savedRevision ?? (isOriginal ? capture.base_revision : current?.revision ?? 0);
-    if ((current?.revision ?? 0) !== expected) throw new HttpError(409, "REVISION_CONFLICT", "Registreringen er endret siden opptaket.");
+    if ((current?.revision ?? 0) !== expected) throw new HttpError(409, "REVISION_CONFLICT", "Registreringen er endret siden teksten ble sendt. Se den lagrede versjonen før du fortsetter.");
     const input: EntryInput = { date, kind, note: current?.note ?? "", energy: current?.energy ?? null, quality: current?.quality ?? null, factors: [...(current?.factors ?? [])], symptoms: [...(current?.symptoms ?? [])], placeId: current?.place_id ?? null, rememberedLater: current?.remembered_later ?? false, expectedRevision: expected, requestId: crypto.randomUUID() };
     for (const item of group) {
       if (item.type === "energy") input.energy = z.number().int().min(1).max(5).parse(item.value);
@@ -89,7 +89,7 @@ export async function applyCaptureItemsTx(tx: Transaction, userId: string, id: s
       if (item.type === "symptom") input.symptoms.push(symptomSchema.strict().parse(item.value));
       if (item.type === "place") input.placeId = z.string().uuid().parse(item.value);
     }
-    const saved = await saveEntryTx(tx, userId, input, undefined, {provider:"manual",externalId:`capture:${id}`,label:"Taletolket registrering"});
+    const saved = await saveEntryTx(tx, userId, input, undefined, {provider:"manual",externalId:`capture:${id}`,label:"KI-registrering"});
     entries.push({ entryId: saved.id, date, kind, beforeRevision: current?.revision ?? 0, savedRevision: saved.revision, beforeSnapshot: current ? { ...entryView(current), placeVersionId: current.place_version_id } : null });
     for (const item of group) item.recordId = saved.id;
   }
@@ -117,7 +117,7 @@ export async function undoCapture(userId: string, id: string, requestId: string)
   await getDb().begin(async tx => {
     await tx`select user_id from public.profiles where user_id=${userId} for update`;
     const [capture] = await tx`select * from public.captures where user_id=${userId} and id=${id} for update`;
-    if (!capture) throw new HttpError(404, "NOT_FOUND", "Opptaket finnes ikke.");
+    if (!capture) throw new HttpError(404, "NOT_FOUND", "Registreringsteksten finnes ikke.");
     if (capture.status === "undone") return;
     const receipts = await captureReceipts(tx, userId, id);
     const groups = new Map<string, { first: CaptureEntryReceipt; last: CaptureEntryReceipt }>();
@@ -142,7 +142,7 @@ export async function deleteCapture(userId: string, id: string) {
   await getDb().begin(async tx => {
     await tx`select user_id from public.profiles where user_id=${userId} for update`;
     const [capture] = await tx`select id from public.captures where user_id=${userId} and id=${id} for update`;
-    if (!capture) throw new HttpError(404, "NOT_FOUND", "Opptaket finnes ikke.");
+    if (!capture) throw new HttpError(404, "NOT_FOUND", "Registreringsteksten finnes ikke.");
     await cancelCaptureJobsTx(tx, userId, id);
     await tx`delete from private.request_receipts where user_id=${userId} and operation in (${`capture:${id}`},${`capture-undo:${id}`})`;
     await tx`delete from public.captures where user_id=${userId} and id=${id}`;

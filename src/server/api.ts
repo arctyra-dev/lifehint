@@ -23,9 +23,9 @@ export async function handleApi(request:Request,path:string[]) {
   try{return await dispatch(request,path);}catch(error){
     if(error instanceof ZodError)return Response.json({error:{code:"INVALID_INPUT",message:"Kontroller opplysningene du har fylt inn."}},{status:400,headers});
     if(error instanceof HttpError)return Response.json({error:{code:error.code,message:error.message}},{status:error.status,headers});
-    if(error instanceof ProviderError)return Response.json({error:{code:"PROVIDER_UNAVAILABLE",message:"Kilden er midlertidig utilgjengelig. Kontroller tilkoblingen."}},{status:503,headers});
+    if(error instanceof ProviderError)return Response.json({error:{code:"PROVIDER_UNAVAILABLE",message:"Vi fikk ikke hentet opplysninger fra datakilden. Prøv igjen, eller sjekk tilkoblingen under Meg."}},{status:503,headers});
     // No request bodies, SQL text, provider errors or health values are logged.
-    return Response.json({error:{code:"SERVICE_UNAVAILABLE",message:"Tjenesten er ikke klar. Kontroller den lokale databasen og prøv igjen."}},{status:503,headers});
+    return Response.json({error:{code:"SERVICE_UNAVAILABLE",message:"Tjenesten er ikke klar. Vent litt og prøv igjen."}},{status:503,headers});
   }
 }
 async function dispatch(request:Request,path:string[]):Promise<Response>{
@@ -36,18 +36,18 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
     const {email}=z.object({email:z.string().email().max(254)}).strict().parse(await body(request));
     const normalized=email.toLowerCase();const owner=process.env.LIFEHINT_OWNER_EMAIL?.trim().toLowerCase();
     const [existing]=await db`select p.user_id from public.profiles p join auth.users u on u.id=p.user_id where lower(u.email)=${normalized}`;
-    if(normalized!==owner&&!existing)throw new HttpError(403,"NOT_ALLOWED","Denne kontoen har ikke tilgang.");
+    if(normalized!==owner&&!existing)throw new HttpError(403,"NOT_ALLOWED","Denne e-postadressen har ikke tilgang. Bruk adressen du ble invitert med.");
     const client=await createAuthClient();const {error}=await client.auth.signInWithOtp({email:normalized,options:{shouldCreateUser:normalized===owner}});
     if(error)throw new HttpError(429,"OTP_UNAVAILABLE","Kunne ikke sende kode. Vent litt og prøv igjen.");
     return ok({sent:true});
   }
   if(route==="auth/verify"&&method==="POST"){
-    const input=z.object({email:z.string().email(),token:z.string().regex(/^\d{6,10}$/)}).strict().parse(await body(request));const client=await createAuthClient();const {error}=await client.auth.verifyOtp({...input,type:"email"});if(error)throw new HttpError(400,"INVALID_CODE","Koden er ugyldig eller utløpt.");return ok(await sessionView(await requireSession({allowMfaPending:true})));
+    const input=z.object({email:z.string().email(),token:z.string().regex(/^\d{6,10}$/)}).strict().parse(await body(request));const client=await createAuthClient();const {error}=await client.auth.verifyOtp({...input,type:"email"});if(error)throw new HttpError(400,"INVALID_CODE","Koden stemmer ikke eller har utløpt. Sjekk den nyeste e-posten, eller be om en ny kode.");return ok(await sessionView(await requireSession({allowMfaPending:true})));
   }
   if(route==="auth/logout"&&method==="POST"){const client=await createAuthClient();await client.auth.signOut();return ok({signedOut:true});}
   const session=await requireSession({allowMfaPending:route.startsWith("auth/mfa/")});const userId=session.user.id;const timeZone=session.profile.timeZone;
-  if(route==="auth/mfa/enroll"&&method==="POST"){requireRecentIdentity(session);const {data,error}=await session.supabase.auth.mfa.enroll({factorType:"totp",friendlyName:"LifeHint"});if(error)throw new HttpError(400,"MFA_ENROLL_FAILED","Kunne ikke opprette autentiseringsfaktor.");return ok({id:data.id,qrCode:data.totp.qr_code,secret:data.totp.secret});}
-  if(route==="auth/mfa/verify"&&method==="POST"){const input=z.object({factorId:uuid,code:z.string().regex(/^\d{6}$/)}).strict().parse(await body(request));const {error}=await session.supabase.auth.mfa.challengeAndVerify(input);if(error)throw new HttpError(400,"MFA_INVALID_CODE","Autentiseringskoden er ugyldig.");return ok({verified:true});}
+  if(route==="auth/mfa/enroll"&&method==="POST"){requireRecentIdentity(session);const {data,error}=await session.supabase.auth.mfa.enroll({factorType:"totp",friendlyName:"LifeHint"});if(error)throw new HttpError(400,"MFA_ENROLL_FAILED","Kunne ikke starte oppsettet av autentiseringsappen. Prøv igjen.");return ok({id:data.id,qrCode:data.totp.qr_code,secret:data.totp.secret});}
+  if(route==="auth/mfa/verify"&&method==="POST"){const input=z.object({factorId:uuid,code:z.string().regex(/^\d{6}$/)}).strict().parse(await body(request));const {error}=await session.supabase.auth.mfa.challengeAndVerify(input);if(error)throw new HttpError(400,"MFA_INVALID_CODE","Koden stemmer ikke. Skriv inn en ny kode fra autentiseringsappen.");return ok({verified:true});}
   if(route==="dashboard"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDashboard(session.profile,date));}
   if(route==="day"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);const kind=z.enum(["day","night"]).parse(url.searchParams.get("kind")??"day");return ok(await getDay(userId,date,kind));}
   if(route==="day"&&method==="PUT")return ok(await saveEntry(userId,entryInputSchema.strict().parse(await body(request)),timeZone));
@@ -70,7 +70,7 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(route==="sync"&&method==="POST"){const p=z.object({provider:z.enum(["garmin","weather"]).default("garmin")}).strict().parse(await body(request));if(session.profile.isDemo)throw new HttpError(403,"DEMO_PROVIDER_BLOCKED","Demodata synkroniseres ikke med eksterne tjenester.");if(p.provider==='weather')return ok(await enqueueWeatherSync(userId),202);return ok(await enqueueJob(userId,'sync_garmin',{timeZone},undefined,'garmin'),202);}
   if(path[0]==="jobs"&&path.length===2&&method==="GET")return ok(await getJob(userId,uuid.parse(path[1])));
   if(route==="captures"&&method==="POST"){
-    if(!session.profile.aiConsent)throw new HttpError(403,"CONSENT_REQUIRED","Samtykke kreves før bruk av KI.");if(session.profile.isDemo)throw new HttpError(403,"DEMO_PROVIDER_BLOCKED","Demokontoen bruker ferdige syntetiske opptak.");if(!process.env.OPENAI_API_KEY)throw new HttpError(503,"OPENAI_UNAVAILABLE","OpenAI er ikke konfigurert.");
+    if(!session.profile.aiConsent)throw new HttpError(403,"CONSENT_REQUIRED","Slå på KI-tolking under Meg før du sender tekst til OpenAI.");if(session.profile.isDemo)throw new HttpError(403,"DEMO_PROVIDER_BLOCKED","Teksttolking med OpenAI er ikke tilgjengelig i demoen.");if(!process.env.OPENAI_API_KEY)throw new HttpError(503,"OPENAI_UNAVAILABLE","OpenAI er ikke koblet til. Bruk skjemaet for å registrere opplysninger.");
     let raw:unknown;let audio: {bytes:Uint8Array;mimeType:string}|undefined;
     if(request.headers.get("content-type")?.includes("multipart/form-data")){const form=await request.formData();const file=form.get("file");if(!(file instanceof File)||file.size>12*1024*1024||file.size===0||!["audio/webm","audio/mp4","audio/mpeg","audio/wav","audio/ogg"].includes(file.type.split(";")[0]))throw new HttpError(400,"INVALID_AUDIO","Velg et lydopptak på opptil 90 sekunder.");audio={bytes:new Uint8Array(await file.arrayBuffer()),mimeType:file.type};raw={date:form.get("date"),kind:form.get("kind"),requestId:form.get("requestId")};}else raw=await body(request);
     const p=z.object({text:z.string().min(1).max(12000).optional(),date:localDateSchema,kind:z.enum(["day","night"]),requestId:uuid}).strict().parse(raw);if(!p.text&&!audio)throw new HttpError(400,"EMPTY_CAPTURE","Skriv en tekst eller ta opp lyd.");assertLocalDate(p.date,timeZone);return ok(await createCapture(userId,p,audio),202);

@@ -4,7 +4,7 @@ import path from "node:path";
 import type { DailyEntry, EntryInput, SessionView } from "../src/contracts";
 
 // Independent synthetic browser fixtures. These tests never call an AI or health provider.
-const profile = { userId: "11111111-1111-4111-8111-111111111111", displayName: "Syntetisk demo", timeZone: "Europe/Oslo", isDemo: true, mfaEnabled: false, aiConsent: true, autoLog: true };
+const profile = { userId: "11111111-1111-4111-8111-111111111111", displayName: "Syntetisk demo", timeZone: "Europe/Oslo", isDemo: false, mfaEnabled: false, aiConsent: true, autoLog: true };
 const session: SessionView = { user: { id: profile.userId, email: "synthetic@example.test" }, profile, capabilities: { openai: true, garmin: false, frost: false }, budget: { month: "2026-10", limitUsd: 10, spentUsd: 0, reservedUsd: 0 } };
 test.use({ baseURL: process.env.LIFEHINT_UI_URL ?? "http://localhost:3018", serviceWorkers: "block", launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {} });
 
@@ -71,7 +71,7 @@ test("manual day keeps unknown values, saves a receipt and supports undo", async
   await expect(page.getByRole("heading", { name: "Registrer", exact: true })).toBeVisible();
   await page.getByRole("radio", { name: "2 av 5", exact: true }).click();
   await page.getByLabel("Dagsnotat", { exact: true }).fill("Dette er et uavhengig syntetisk testnotat.");
-  await page.getByRole("button", { name: "Søk / legg til faktor" }).click();
+  await page.getByRole("button", { name: "Legg til faktor" }).click();
   await page.getByLabel("Søk etter faktor").fill("Mentalt");
   await page.getByRole("button", { name: "Mentalt stress Dagen" }).click();
   await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
@@ -83,6 +83,16 @@ test("manual day keeps unknown values, saves a receipt and supports undo", async
   await page.screenshot({ path: path.join(evidence, "register-desktop-light-viewport.png") });
   await page.getByRole("button", { name: "Angre siste endring" }).click();
   await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("");
+});
+
+test("saving includes a symptom still written in the input", async ({ page }) => {
+  const state = await fixtureApi(page);
+  await page.goto("/register?date=2026-10-22&kind=day");
+  await page.getByLabel("Symptomer", { exact: true }).fill("Syntetisk testsymptom");
+  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
+  await expect(page.getByText("Dagen er lagret", { exact: true })).toBeVisible();
+  expect(state.input()?.symptoms).toEqual([expect.objectContaining({ label: "Syntetisk testsymptom", severity: null })]);
+  await expect(page.getByLabel("Symptomer", { exact: true })).toHaveValue("");
 });
 
 test("mobile night and theme remain usable without overflow", async ({ page }) => {
@@ -111,8 +121,10 @@ test("mobile night and theme remain usable without overflow", async ({ page }) =
 test("typed capture leaves ambiguous facts as drafts with concrete clarification controls", async ({ page }) => {
   await fixtureApi(page);
   await page.goto("/register?date=2026-10-22&kind=day");
-  await page.getByLabel("Eller skriv med egne ord").fill("Et uavhengig syntetisk notat.");
-  await page.getByRole("button", { name: "Tolk teksten", exact: true }).click();
+  await expect(page.getByLabel("Tekst til registrering")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start opptak", exact: true })).toHaveCount(0);
+  await page.getByLabel("Tekst til registrering").fill("Et uavhengig syntetisk notat.");
+  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
   await expect(page.getByText("Ikke lagret ennå", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Gjelder dato")).toHaveValue("");
   await expect(page.getByRole("button", { name: "Lagre avklaringer" })).toBeVisible();
@@ -123,8 +135,8 @@ test("a pristine manual form adopts a saved capture and its revision", async ({ 
   const state = await fixtureApi(page, true);
   await page.goto("/register?date=2026-10-22&kind=day");
   await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("");
-  await page.getByLabel("Eller skriv med egne ord").fill("Syntetisk test som lagrer en opplysning.");
-  await page.getByRole("button", { name: "Tolk teksten", exact: true }).click();
+  await page.getByLabel("Tekst til registrering").fill("Syntetisk test som lagrer en opplysning.");
+  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
   await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Syntetisk notat lagret fra tekst.");
   await expect(page.getByRole("radio", { name: "4 av 5", exact: true })).toBeChecked();
   await page.getByLabel("Dagsnotat", { exact: true }).fill("Syntetisk notat lagret fra tekst. Manuell tilføyelse.");
@@ -138,8 +150,8 @@ test("capture updates preserve a dirty draft until an explicit comparison and re
   await page.goto("/register?date=2026-10-22&kind=day");
   await page.getByLabel("Dagsnotat", { exact: true }).fill("Mitt uferdige syntetiske utkast.");
   await page.getByRole("radio", { name: "2 av 5", exact: true }).click();
-  await page.getByLabel("Eller skriv med egne ord").fill("En separat syntetisk opplysning.");
-  await page.getByRole("button", { name: "Tolk teksten", exact: true }).click();
+  await page.getByLabel("Tekst til registrering").fill("En separat syntetisk opplysning.");
+  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
   await expect(page.getByRole("button", { name: "Sammenlign med lagret versjon" })).toBeVisible();
   await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Mitt uferdige syntetiske utkast.");
   await expect(page.getByRole("radio", { name: "2 av 5", exact: true })).toBeChecked();

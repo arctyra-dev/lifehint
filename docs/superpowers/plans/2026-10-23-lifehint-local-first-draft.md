@@ -2,7 +2,7 @@
 
 > Agentic workers: use subagent-driven-development or executing-plans, with the coordinator as the only user contact. All agents may use subagents. Never use Astra without explicit human permission. Read your assigned brief plus AGENTS.md; the coordinator owns this full plan.
 
-**Goal:** A complete locally runnable Norwegian LifeHint PWA with real auth, Garmin, weather, OpenAI voice, both private historical imports and explainable analytics.
+**Goal:** A complete locally runnable Norwegian LifeHint PWA with real auth, Garmin, weather, OpenAI text interpretation, both private historical imports and explainable analytics. Speech is deferred by the user as of 2026-10-23.
 **Architecture:** Next.js authenticated API and Supabase Auth/Postgres/Vault/Storage/Queues, with a local TypeScript worker and scheduler. No cloud deployment in this plan.
 **Tech Stack:** Next.js 16.4.2, React, TypeScript strict, Tailwind, shadcn/ui, Lucide, Supabase, Vitest and Playwright. Stable exact dependency versions and committed lockfile.
 **Spec:** docs/product-spec.md, implementing the approved v0.3 discussion and subsequent import/budget decisions.
@@ -58,11 +58,11 @@
 
 ### Task 5: Voice and OpenAI
 - [x] Own OpenAI key securely saved locally; live Norwegian technical-text extraction through the application adapter passed without health data or database writes.
-- [ ] Own securely saved key, consent, 90-second push-to-talk, typed capture, gpt-transcribe + gpt-5.6-terra Structured Outputs.
+- [x] Own securely saved key, consent controls, typed capture and gpt-5.6-terra Structured Outputs. Speech recording is deferred by the user.
 - [x] Validated auto-save/partial drafts/clarification/receipt/undo, no hallucinated scales/doses/diagnoses, date/negation checks.
 - [x] USD10/month concurrency-safe reservations and usage, bounded inputs, no sensitive logs, store:false, audio deletion <=24h.
 - [x] Tests: duplicate request, ambiguous date/location/night, negation, unavailable mic/model, budget and late response after edit/delete.
-- [ ] Verify real Norwegian transcription through actual persisted records; review.
+- [x] Verify real text interpretation through persisted records, budget settlement and undo on a disposable integration identity in the isolated test database; speech/transcription acceptance is deferred.
 
 ### Task 6: Analytics and integrated timeline
 - [x] Backend calculations: previous 42-day median/variation, >=21 valid samples, coverage, trends and comparable context.
@@ -83,8 +83,15 @@ Local Node worker replaces cloud Cron/Edge transport for this draft. Local mail 
 
 ## Verification checkpoint, 2026-10-23
 
-Local checks pass with 148 unit/database tests, 17 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Live MET forecast retrieval was verified. Native OS installation is a user/device handoff, not an automated acceptance claim.
+Local checks pass with 152 unit/database tests, 22 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Live MET forecast retrieval was verified. Native OS installation is a user/device handoff, not an automated acceptance claim.
 
 Clean checkout verification passed using committed files without private inputs: frozen dependency installation, type generation/check, production build and the documented local setup against the preserved LifeHint backend. Actual Docker publications are explicitly bound to 127.0.0.1 and checked after startup; the network-default workaround alone proved insufficient on Docker Desktop. Both LifeHint stacks were corrected without changing Voysa containers.
 
-Required outstanding acceptance remains actual Garmin Personal import, OpenAI Norwegian voice/persistence and Frost historical weather, using privately configured credentials. The own OpenAI key is securely configured locally, and live Norwegian technical-text extraction passed through the application adapter. These open acceptance items keep the full goal incomplete.
+Required outstanding acceptance remains actual Garmin Personal import and Frost historical weather, using privately configured credentials. The own OpenAI key is securely configured locally. Live Norwegian technical-text extraction, worker persistence, budget settlement and undo passed on a disposable integration identity in the isolated test database, without personal health data. Speech is deferred by the user. The remaining external acceptance items keep the full goal incomplete.
+
+## Refinement pass, 2026-10-23
+
+- [x] Remove recording controls from the current draft; keep optional text interpretation and existing manual day/night registration.
+- [x] Review existing Norwegian copy across registration, overview, history, insights and settings. Use plain language, specific actions and honest empty/error states.
+- [x] Resolve verified usability defects encountered in these flows without changing the product architecture.
+- [x] Verify relevant interactions, desktop/mobile themes, full local checks and an independent review before the joint product walkthrough.

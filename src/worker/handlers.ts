@@ -269,7 +269,7 @@ export async function handleJob(job:ClaimedJob,signal:AbortSignal):Promise<void>
       await withActiveJob(job,async tx=>{
         const captureId=uuid.parse(job.payload.captureId);
         await tx`delete from private.capture_audio where user_id=${job.userId} and capture_id=${captureId}`;
-        await tx`update public.captures set status='failed',error='Opptaket kunne ikke behandles. Kontroller samtykke og innstillinger.',updated_at=now() where user_id=${job.userId} and id=${captureId} and status in ('queued','transcribing','extracting')`;
+        await tx`update public.captures set status='failed',error='Opplysningene kunne ikke behandles. Sjekk KI-innstillingene under Meg og prøv igjen.',updated_at=now() where user_id=${job.userId} and id=${captureId} and status in ('queued','transcribing','extracting')`;
       });
     }
     if(job.kind==="sync_garmin" && error instanceof ProviderError && [401,403].includes(error.status))await withActiveJob(job,async tx=>{await tx`update private.connections set error='Garmin avviste tilkoblingen. Koble til på nytt.',updated_at=now() where user_id=${job.userId} and provider='garmin' and generation=${job.connectionGeneration}`;});

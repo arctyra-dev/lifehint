@@ -55,7 +55,7 @@ async function failOwnedCaptureTx(tx:Transaction,job:Row){
   if(job.kind!=='capture')return;
   const captureId=uuid.safeParse((job.payload as Record<string,unknown>|null)?.captureId);
   if(!captureId.success)return;
-  const [capture]=await tx`update public.captures set status='failed',error='Opptaket kunne ikke behandles. Prøv igjen med et nytt opptak.',updated_at=now() where user_id=${String(job.user_id)} and id=${captureId.data} and status in ('queued','transcribing','extracting') returning id`;
+  const [capture]=await tx`update public.captures set status='failed',error='Opplysningene kunne ikke behandles. Prøv å sende dem på nytt.',updated_at=now() where user_id=${String(job.user_id)} and id=${captureId.data} and status in ('queued','transcribing','extracting') returning id`;
   if(capture)await tx`delete from private.capture_audio where user_id=${String(job.user_id)} and capture_id=${capture.id}`;
 }
 export async function assertJobActive(job: ClaimedJob, tx: Transaction) {

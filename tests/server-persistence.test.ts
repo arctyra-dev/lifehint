@@ -36,7 +36,7 @@ describe.skipIf(!testUrl)("persistent entries, queue and budget",()=>{
     expect(await claimSyntheticJob(job.id)).toBeNull();
     const [failed]=await db`select status,error,transcript from public.captures where user_id=${userId} and id=${capture.id}`;
     expect(failed.status).toBe('failed');
-    expect(failed.error).toBe('Opptaket kunne ikke behandles. Prøv igjen med et nytt opptak.');
+    expect(failed.error).toBe('Opplysningene kunne ikke behandles. Prøv å sende dem på nytt.');
     expect(failed.transcript).toBe('Syntetisk utskrift beholdes');
     expect(await db`select id from private.capture_audio where user_id=${userId} and capture_id=${capture.id}`).toHaveLength(0);
     expect(await db`select id from private.capture_audio where user_id=${otherId} and capture_id=${otherCapture.id}`).toHaveLength(1);
@@ -58,7 +58,7 @@ describe.skipIf(!testUrl)("persistent entries, queue and budget",()=>{
     const terminal=await claimSyntheticJob(job.id);expect(terminal?.attempts).toBe(2);
     await failJob(terminal!,'Syntetisk intern feil som ikke skal vises i opptaket');
     const [failed]=await db`select status,error,transcript,updated_at from public.captures where user_id=${userId} and id=${capture.id}`;
-    expect(failed).toMatchObject({status:'failed',error:'Opptaket kunne ikke behandles. Prøv igjen med et nytt opptak.',transcript:'Syntetisk beholdt utskrift'});
+    expect(failed).toMatchObject({status:'failed',error:'Opplysningene kunne ikke behandles. Prøv å sende dem på nytt.',transcript:'Syntetisk beholdt utskrift'});
     expect(await db`select id from private.capture_audio where user_id=${userId} and capture_id=${capture.id}`).toHaveLength(0);
     await expect(failJob(terminal!,'Repeated terminal failure')).rejects.toMatchObject({code:'JOB_CANCELLED'});
     const [unchanged]=await db`select updated_at from public.captures where user_id=${userId} and id=${capture.id}`;expect(unchanged.updated_at).toEqual(failed.updated_at);

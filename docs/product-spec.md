@@ -2,6 +2,8 @@
 
 Approved product direction: a private Norwegian health PWA connecting measured Garmin data with user-reported energy, factors, symptoms, sleep context, places and weather. Screens: I dag, Registrer (Dag/Natt), Historikk, Innsikt, Meg. This file intentionally contains no private source data or account identifiers.
 
+Scope update from the user, 2026-10-23: speech recording and live transcription acceptance are deferred. The current draft uses the manual form and optional OpenAI text interpretation. Keep the existing audio processing foundation for later, but offer no recording control in this release. Continue improving the existing interface and Norwegian copy before the joint product review.
+
 ## Required behavior
 - Auth via email OTP, private registration allowlist, optional TOTP enforced server-side and in data access. Per-user RLS, same-owner relations and explicit recent authentication for sensitive operations.
 - Source records, normalized observations and derived snapshots are distinct. Keep source IDs, units, provenance and observed/local/imported/known-at times. No implicit zero/no for missing data.
@@ -23,4 +25,4 @@ No cloud deployment, domain purchase, commercial multiuser service, native mobil
 Next.js App Router + authenticated API, Supabase Auth/Postgres/Storage/Vault/Queues, one local TypeScript worker with scheduler. Cron/Edge deployment transport is deferred to cloud publication; shared domain logic and durable queue remain reusable. App localhost:3008 HTTPS; API 55321, DB 55322, Studio 55323, mail 55324. Never change Voysa or shared credentials.
 
 ## Acceptance
-Real Garmin/OpenAI/weather and both private legacy imports must be verified, not replaced by demo-only completion. Demo, auth isolation, retries, dates, RLS, backfill, export/delete, budget, desktop/mobile themes, installation, no-sensitive-cache checks, production build and reproducible restart must pass. External missing credentials remain outstanding work.
+Real Garmin/OpenAI text/weather and both private legacy imports must be verified, not replaced by demo-only completion. Live speech acceptance is deferred by the user. Demo, auth isolation, retries, dates, RLS, backfill, export/delete, budget, desktop/mobile themes, installation, no-sensitive-cache checks, production build and reproducible restart must pass. External missing credentials remain outstanding work.

@@ -29,6 +29,7 @@
 - Preserve source identity, units, observed time, local date/time zone, imported time and known-at time. Missing is not zero or no.
 - Day and night-to dates are distinct. Backfill and revisions are first-class and must invalidate affected calculations without rewriting what was known for old snapshots.
 - Legacy sleep durations use hours.minutes; sheet year is explicitly corrected to 2026 while preserving original text. Overnight HRV is distinct from the sheet's rolling HRV average, whose reference period remains unconfirmed.
+- User scope update 2026-10-23: speech UI and live transcription acceptance are deferred. The first draft uses the manual form and optional text interpretation with the same save/review rules. Keep audio foundations for later.
 - Voice may auto-save unambiguous ordinary journal facts with receipts/undo. Ambiguity remains a draft; medication doses, diagnoses and laboratory values require review.
 
 ## Verification
