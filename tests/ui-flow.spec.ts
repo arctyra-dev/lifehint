@@ -43,6 +43,27 @@ async function fixtureApi(page: Page, savedCapture = false) {
 }
 const evidence = path.join(process.cwd(), ".superpowers/sdd/2026-10-23-lifehint-local-first-draft/ui-evidence");
 
+test("system theme follows the device while explicit light and dark choices persist", async ({ page }) => {
+  await fixtureApi(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/me");
+  await expect(page.getByRole("radio", { name: "System", exact: true })).toBeChecked();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.getByRole("radio", { name: "Mørkt", exact: true }).check();
+  await page.reload();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+  await expect(page.getByRole("radio", { name: "Mørkt", exact: true })).toBeChecked();
+  await page.getByRole("radio", { name: "Lyst", exact: true }).check();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(page.locator("html")).not.toHaveClass(/dark/);
+  await page.reload();
+  await expect(page.getByRole("radio", { name: "Lyst", exact: true })).toBeChecked();
+  await page.getByRole("radio", { name: "System", exact: true }).check();
+  await expect(page.locator("html")).toHaveClass(/dark/);
+});
+
 test("manual day keeps unknown values, saves a receipt and supports undo", async ({ page }) => {
   const state = await fixtureApi(page);
   await page.setViewportSize({ width: 1440, height: 1000 });

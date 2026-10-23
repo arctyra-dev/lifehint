@@ -47,6 +47,8 @@ Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost
 
 Det offentlige repoet skal aldri inneholde reelle helsedata, stedkoordinater, lyd, nøkler eller private eksportfiler. `.local/`, `.env*` og sertifikater er ignorert. PWAen cacher bare statiske ikoner; den tilbyr ikke frakoblet journalføring. Bare temavalg lagres som nettleserpreferanse.
 
+Under **Meg → LifeHint som app** finnes installasjon når nettleseren tilbyr det, eller instruksjoner for nettlesermenyen og Safari på iPhone/iPad. Oppdateringer kan kontrolleres og aktiveres der uten sideinnlasting. Lagre journal og utkast før du deretter velger å laste siden på nytt; da vises en egen advarsel om ulagrede endringer. Appen laster aldri siden på nytt automatisk ved en oppdatering.
+
 ## Beregninger og etterregistrering
 
 Analyser beregnes i backend og lagres med kildegrunnlag, tidspunkt, algoritmeversjon og tidssone. Median og variasjon bruker de foregående 42 dagene med minst 21 sammenlignbare målinger. Faktor- og værgrupper krever også minst 7 dager i hver gruppe. Manglende svar blir aldri til «nei», og værvarsel brukes ikke som målt historisk vær. Dagsfaktorer kan sammenlignes med samme dags energi og den påfølgende nattens søvn; nattvær knyttes til riktig natt-til-dato. Sammenhenger beskrives uten sykdomsprediksjon.

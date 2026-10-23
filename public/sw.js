@@ -1,7 +1,11 @@
 /* Static-only PWA support. Personal responses never enter Cache Storage. */
-const STATIC_CACHE = "lifehint-static-v1";
+const STATIC_CACHE = "lifehint-static-v2";
 const STATIC_FILES = ["/icons/lifehint.svg", "/icons/lifehint-192.png", "/icons/lifehint-512.png"];
-self.addEventListener("install", (event) => { event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_FILES))); self.skipWaiting(); });
+self.addEventListener("install", (event) => { event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_FILES))); });
+// Initial installation activates normally. Updates wait for a deliberate action.
+self.addEventListener("message", (event) => {
+  if (event.data?.type === "ACTIVATE_UPDATE" && event.source?.url && new URL(event.source.url).origin === self.location.origin) event.waitUntil(self.skipWaiting());
+});
 self.addEventListener("activate", (event) => { event.waitUntil(Promise.all([caches.keys().then((keys) => Promise.all(keys.filter((key) => key.startsWith("lifehint-static-") && key !== STATIC_CACHE).map((key) => caches.delete(key)))), self.clients.claim()])); });
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);

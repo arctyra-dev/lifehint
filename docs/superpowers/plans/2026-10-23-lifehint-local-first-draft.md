@@ -26,7 +26,7 @@
 - [x] Pin/install dependencies; set common contracts and shadcn primitives.
 - [x] Configure local/test Supabase isolation, safe setup/stop/type commands, CI/local verification and durable progress ledger.
 - [ ] Start secure own-OpenAI-key selection and collect required external access through coordinator only.
-- [ ] Verify empty checkout setup and no impact on Voysa.
+- [x] Verify empty checkout setup and no impact on Voysa.
 
 ### Task 1: Data, auth and vertical API
 - [x] Email OTP/allowlist/profile, sessions, optional TOTP and local admin recovery, recent identity for sensitive actions.
@@ -82,6 +82,8 @@ Local Node worker replaces cloud Cron/Edge transport for this draft. Local mail 
 
 ## Verification checkpoint, 2026-10-23
 
-Full local verification passed: 137 unit/database tests, 10 browser tests, lint, TypeScript and production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. Desktop/mobile light/dark render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Live MET forecast retrieval was verified.
+Local checks pass with 148 unit/database tests, 17 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Live MET forecast retrieval was verified. Native OS installation is a user/device handoff, not an automated acceptance claim.
+
+Clean checkout verification passed using committed files without private inputs: frozen dependency installation, type generation/check, production build and the documented local setup against the preserved LifeHint backend. Actual Docker publications are explicitly bound to 127.0.0.1 and checked after startup; the network-default workaround alone proved insufficient on Docker Desktop. Both LifeHint stacks were corrected without changing Voysa containers.
 
 Required outstanding acceptance remains actual Garmin Personal import, OpenAI Norwegian voice/persistence and Frost historical weather, using privately configured credentials. The secure OpenAI setup is awaiting its provider follow-up. These open items keep the full goal incomplete.
