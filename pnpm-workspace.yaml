@@ -1,0 +1,5 @@
+onlyBuiltDependencies:
+  - supabase
+  - esbuild
+  - sharp
+  - '@tailwindcss/oxide'
