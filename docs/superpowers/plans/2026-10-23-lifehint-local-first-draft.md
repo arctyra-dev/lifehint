@@ -25,7 +25,7 @@
 - [x] Persist specification/plan/rules, isolated feature branch and first commit.
 - [x] Pin/install dependencies; set common contracts and shadcn primitives.
 - [x] Configure local/test Supabase isolation, safe setup/stop/type commands, CI/local verification and durable progress ledger.
-- [ ] Start secure own-OpenAI-key selection and collect required external access through coordinator only.
+- [x] Secure own-OpenAI-key selection and local storage through the coordinator; Garmin/Frost credentials remain pending.
 - [x] Verify empty checkout setup and no impact on Voysa.
 
 ### Task 1: Data, auth and vertical API
@@ -57,6 +57,7 @@
 - [x] Verify both real imports and replay idempotency, source counts/values/units and review.
 
 ### Task 5: Voice and OpenAI
+- [x] Own OpenAI key securely saved locally; live Norwegian technical-text extraction through the application adapter passed without health data or database writes.
 - [ ] Own securely saved key, consent, 90-second push-to-talk, typed capture, gpt-transcribe + gpt-5.6-terra Structured Outputs.
 - [x] Validated auto-save/partial drafts/clarification/receipt/undo, no hallucinated scales/doses/diagnoses, date/negation checks.
 - [x] USD10/month concurrency-safe reservations and usage, bounded inputs, no sensitive logs, store:false, audio deletion <=24h.
@@ -86,4 +87,4 @@ Local checks pass with 148 unit/database tests, 17 browser tests, lint, TypeScri
 
 Clean checkout verification passed using committed files without private inputs: frozen dependency installation, type generation/check, production build and the documented local setup against the preserved LifeHint backend. Actual Docker publications are explicitly bound to 127.0.0.1 and checked after startup; the network-default workaround alone proved insufficient on Docker Desktop. Both LifeHint stacks were corrected without changing Voysa containers.
 
-Required outstanding acceptance remains actual Garmin Personal import, OpenAI Norwegian voice/persistence and Frost historical weather, using privately configured credentials. The secure OpenAI setup is awaiting its provider follow-up. These open items keep the full goal incomplete.
+Required outstanding acceptance remains actual Garmin Personal import, OpenAI Norwegian voice/persistence and Frost historical weather, using privately configured credentials. The own OpenAI key is securely configured locally, and live Norwegian technical-text extraction passed through the application adapter. These open acceptance items keep the full goal incomplete.
