@@ -15,6 +15,8 @@ pnpm dev
 
 LifeHint bruker app-port **3008**, Supabase API **55321**, Postgres **55322**, Studio **55323** og lokal innboks **55324**. Backend bindes til loopback. Voysa og eksisterende Supabase-prosjekter skal ikke endres. `local:setup` starter eget prosjekt og legger til manglende migrasjoner; det nullstiller ikke databasen. Lokale nøkler lagres privat i `.env.local`.
 
+Bruk `local:setup` for oppstart. Hjelperen setter eksplisitte localhost-bindinger og kontrollerer Docker-portene før den melder klar; Docker Desktop kan ignorere nettverkets standardbinding. Den endrer ingen globale Docker-innstillinger. Hvis en eldre LifeHint-instans bruker andre bindinger, stopp bare LifeHint med `local:stop` og kjør oppsettet på nytt. Data bevares.
+
 `pnpm dev` starter web og en egen køarbeider. Arbeideren må kjøre for synkronisering, tale og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
 
 Ved separat feilsøking starter `pnpm dev:web` bare web med det samme lokale sertifikatet, og `pnpm dev:worker` bare køarbeideren.

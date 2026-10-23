@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { assertLoopbackPublications,startWithLoopback } from './docker-local';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const require = createRequire(import.meta.url);
@@ -51,7 +52,7 @@ function updateEnv(values: Record<string, string>) {
   writeFileSync(path, content, { mode: 0o600 });
 }
 
-export function setupLocal(test = false) {
+export async function setupLocal(test = false) {
   process.chdir(root);
   const configPath = join(root, "supabase", "config.toml");
   const config = readFileSync(configPath, "utf8");
@@ -73,7 +74,8 @@ export function setupLocal(test = false) {
   const cli = cliPath();
   const args = ["--workdir", workdir];
   console.log(`Starting isolated ${network} backend (this can download Docker images on first use)…`);
-  run(cli, [...args, "start", "--network-id", network, "--exclude", "realtime,imgproxy,edge-runtime,logflare,vector,supavisor"]);
+  await startWithLoopback(cli, [...args, "start", "--network-id", network, "--exclude", "realtime,imgproxy,edge-runtime,logflare,vector,supavisor"],network,root);
+  assertLoopbackPublications(network);
   console.log("Applying missing local migrations without resetting stored data…");
   run(cli, [...args, "db", "push", "--local", "--yes"]);
   const output = run(cli, [...args, "status", "--output", "json"]);
@@ -90,13 +92,13 @@ export function setupLocal(test = false) {
   console.log(`${network} ready. Local credentials saved privately; no secret values were printed.`);
 }
 
-function main() {
+async function main() {
   const action = process.argv[2];
-  if (action === "setup") setupLocal(false);
-  else if (action === "setup-test") setupLocal(true);
+  if (action === "setup") await setupLocal(false);
+  else if (action === "setup-test") await setupLocal(true);
   else if (action === "stop") { run(cliPath(), ["--workdir", root, "stop", "--project-id", "lifehint-local"]); console.log("LifeHint stopped with data preserved. Other projects were not touched."); }
   else if (action === "types") { const result = run(cliPath(), ["--workdir", root, "gen", "types", "--local", "--lang", "typescript"]); mkdirSync(join(root, "src", "types"), { recursive: true }); writeFileSync(join(root, "src", "types", "database.ts"), result); console.log("Local database types generated."); }
   else throw new Error("Use setup, setup-test, stop or types.");
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) { try { main(); } catch (error) { console.error(error instanceof Error ? error.message : "Local setup failed."); process.exitCode = 1; } }
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) { main().catch(error=>{ console.error(error instanceof Error ? error.message : "Local setup failed."); process.exitCode = 1; }); }

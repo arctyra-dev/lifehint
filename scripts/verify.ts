@@ -12,7 +12,7 @@ function check(label: string, entry: string, args: string[] = []) {
   if (result.error || result.status !== 0) throw new Error(`${label} failed.`);
 }
 async function main() {
-  setupLocal(true);
+  await setupLocal(true);
   await seedDemo(true);
   check("lint", "eslint/bin/eslint.js", ["."]);
   check("route types", "next/dist/bin/next", ["typegen"]);

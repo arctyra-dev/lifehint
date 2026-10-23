@@ -25,7 +25,7 @@ All /api routes return {data:T} or {error:{code,message,details?}}. Auth failure
 | sync | POST {provider?:garmin|weather} | JobView (202) |
 | jobs/:id | GET | JobView |
 | captures | POST JSON {text,date,kind,requestId} or multipart file/date/kind/requestId | CaptureView (202) |
-| captures/:id | GET | CaptureView |
+| captures/:id | GET / DELETE | CaptureView / {deleted:true}; deletion removes capture/transcript/AI/audio and preserves reviewed journal entries |
 | captures/:id/resolve | POST {items:CaptureItem[],requestId} | CaptureView |
 | captures/:id/undo | POST {requestId} | CaptureView |
 | insights | GET ?from=&to= / POST {date} | {insights:Insight[]} / JobView (202) |
