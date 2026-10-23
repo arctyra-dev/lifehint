@@ -2,6 +2,7 @@ import type { NextConfig } from "next";
 
 const config: NextConfig = {
   poweredByHeader: false,
+  distDir: process.env.LIFEHINT_BUILD_DIR ?? ".next",
   devIndicators: false,
   serverExternalPackages: ["postgres", "exceljs"],
   async headers() {

@@ -2,12 +2,15 @@
   "name": "lifehint",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "packageManager": "pnpm@11.25.0",
-  "engines": { "node": ">=22.13.0" },
+  "engines": {
+    "node": ">=22.13.0"
+  },
   "scripts": {
     "dev": "tsx scripts/dev.ts",
-    "dev:web": "next dev --hostname localhost --port 3008 --experimental-https",
-    "dev:worker": "tsx watch scripts/worker.ts",
+    "dev:web": "tsx scripts/dev.ts --web-only",
+    "dev:worker": "node --conditions=react-server --import tsx scripts/worker.ts",
     "build": "next build",
     "start": "next start --hostname localhost --port 3008",
     "lint": "eslint .",
@@ -27,14 +30,21 @@
     "@tailwindcss/postcss": "4.3.3",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
+    "cmdk": "1.1.1",
     "date-fns": "4.1.0",
     "exceljs": "4.4.0",
+    "ffmpeg-static": "5.3.0",
     "lucide-react": "1.61.0",
     "next": "16.4.2",
     "next-themes": "0.4.6",
     "postgres": "3.4.9",
+    "radix-ui": "1.8.1",
     "react": "19.3.1",
+    "react-day-picker": "10.0.2",
     "react-dom": "19.3.1",
+    "recharts": "3.8.0",
+    "server-only": "0.0.1",
+    "sonner": "2.0.8",
     "tailwind-merge": "3.3.1",
     "tailwindcss": "4.3.3",
     "zod": "4.6.7"
@@ -48,7 +58,7 @@
     "eslint-config-next": "16.4.2",
     "supabase": "2.122.0",
     "tsx": "4.23.15",
-    "typescript": "7.0.2",
+    "typescript": "6.0.3",
     "vitest": "5.0.5"
   }
 }

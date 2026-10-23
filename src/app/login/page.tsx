@@ -1,0 +1,21 @@
+"use client";
+import { useEffect, useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
+import { Activity, ArrowRight, Mail } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field";
+import { Panel, ErrorState } from "@/components/common";
+import { useSession } from "@/components/providers";
+import { api } from "@/lib/api-client";
+import type { SessionView } from "@/contracts";
+
+export default function Login() {
+  const [email, setEmail] = useState(""); const [token, setToken] = useState(""); const [sent, setSent] = useState(false); const [pending, setPending] = useState(false); const [error, setError] = useState(""); const { session, refresh } = useSession(); const router = useRouter();
+  const [factorId, setFactorId] = useState("");
+  useEffect(() => { if (session?.user && !session.mfa?.required) router.replace("/today"); }, [session, router]);
+  async function submit(event: FormEvent) { event.preventDefault(); setPending(true); setError(""); try { if (sent) { await api<SessionView>("auth/verify", { method: "POST", body: JSON.stringify({ email, token }) }); setToken(""); refresh(); } else { await api("auth/code", { method: "POST", body: JSON.stringify({ email }) }); setSent(true); } } catch (e) { setError(e instanceof Error ? e.message : "Kunne ikke logge inn."); } finally { setPending(false); } }
+  async function verifyMfa(event: FormEvent) { event.preventDefault(); setPending(true); setError(""); try { await api("auth/mfa/verify", { method: "POST", body: JSON.stringify({ factorId: factorId || session?.mfa?.factors[0]?.id, code: token }) }); setToken(""); refresh(); } catch (e) { setError(e instanceof Error ? e.message : "Koden kunne ikke bekreftes."); } finally { setPending(false); } }
+  return <main className="login-page"><div className="login-container"><div className="brand"><span className="brand-mark"><Activity/></span>LifeHint</div><Panel title={session?.mfa?.required ? "Bekreft innloggingen" : "Velkommen tilbake"} description="Din private oversikt over søvn, energi og hverdagen.">{session?.mfa?.required ? <form onSubmit={verifyMfa}><FieldGroup>{session.mfa.factors.length > 1 && <Field><FieldLabel>Autentiseringsapp</FieldLabel><Select value={factorId || session.mfa.factors[0]?.id} onValueChange={setFactorId}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{session.mfa.factors.map((factor) => <SelectItem key={factor.id} value={factor.id}>{factor.label}</SelectItem>)}</SelectGroup></SelectContent></Select></Field>}<Field><FieldLabel htmlFor="mfa-token">Sekssifret kode fra autentiseringsappen</FieldLabel><Input id="mfa-token" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6} required value={token} onChange={(e) => setToken(e.target.value)}/></Field>{error && <ErrorState message={error}/>}<Button disabled={pending || !session.mfa.factors.length}>Bekreft innlogging</Button></FieldGroup></form> : <form onSubmit={submit}><FieldGroup><Field><FieldLabel htmlFor="email">E-postadresse</FieldLabel><Input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required disabled={sent || pending}/><FieldDescription>Tilgang er begrenset til inviterte brukere.</FieldDescription></Field>{sent && <Field><FieldLabel htmlFor="token">Engangskode</FieldLabel><Input id="token" inputMode="numeric" autoComplete="one-time-code" value={token} onChange={(e) => setToken(e.target.value)} required autoFocus/><FieldDescription>Skriv inn koden du mottok på e-post.</FieldDescription></Field>}{error && <ErrorState message={error}/>}<Button disabled={pending} type="submit">{sent ? "Logg inn" : "Send innloggingskode"}<ArrowRight data-icon="inline-end"/></Button>{sent && <Button variant="ghost" type="button" onClick={() => { setSent(false); setToken(""); }}>Bruk en annen e-postadresse</Button>}</FieldGroup></form>}</Panel><a href="http://127.0.0.1:55324" target="_blank" rel="noreferrer" className="inbox-link"><Mail/>Åpne lokal innboks</a></div></main>;
+}
