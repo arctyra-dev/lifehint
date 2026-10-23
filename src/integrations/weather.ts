@@ -69,7 +69,9 @@ export async function fetchHistoricalWeather(coords: Coordinates, window: Histor
       throw error;
     }
   }
-  const stationRows = await query("sources", { geometry: `nearest(POINT(${coords.longitude.toFixed(4)} ${coords.latitude.toFixed(4)}))`, nearestmaxcount: "3", types: "SensorSystem", validtime: `${window.startAt}/${window.endAt}` });
+  // Source validity accepts dates only; observation queries retain the precise time window.
+  const sourceValidity = `${new Date(start).toISOString().slice(0, 10)}/${new Date(end).toISOString().slice(0, 10)}`;
+  const stationRows = await query("sources", { geometry: `nearest(POINT(${coords.longitude.toFixed(4)} ${coords.latitude.toFixed(4)}))`, nearestmaxcount: "3", types: "SensorSystem", validtime: sourceValidity });
   const stations: WeatherStation[] = stationRows.map((row) => ({ id: z.string().parse(row.id), name: typeof row.name === "string" ? row.name : "", coordinates: row.geometry && typeof row.geometry === "object" && "coordinates" in row.geometry ? z.array(z.number()).parse(row.geometry.coordinates) : null }));
   if (!stations.length) return { snapshots: [], stations, availability: [], raw: [], attribution: ATTRIBUTION, warnings: ["Ingen nærliggende værstasjon med dekning"] };
   const sources = stations.map((station) => station.id).join(",");

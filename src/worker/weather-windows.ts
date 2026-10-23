@@ -2,6 +2,20 @@ import type { EntryKind } from "../contracts";
 import { dateOffset,localClockTimestamp,localDayWindow } from "./policy";
 
 export interface TimeWindow { startAt:string;endAt:string }
+/** Fraction of the window's hourly slots with usable observations, independent of station/sample density. */
+export function weatherTemporalCoverage(points:readonly {observedAt:string;coverage:number}[],window:TimeWindow):number {
+  const start=Date.parse(window.startAt),end=Date.parse(window.endAt);
+  if(!Number.isFinite(start)||!Number.isFinite(end)||end<=start)return 0;
+  const hour=3600000,occupied=new Set<number>();
+  for(const point of points){
+    const at=Date.parse(point.observedAt);
+    if(!Number.isFinite(at)||at<start||at>=end||!Number.isFinite(point.coverage)||point.coverage<=0||point.coverage>1)continue;
+    occupied.add(Math.floor((at-start)/hour));
+  }
+  let covered=0;
+  for(const slot of occupied)covered+=Math.min(hour,end-(start+slot*hour));
+  return Math.min(1,covered/(end-start));
+}
 /** A measured night qualifies a stay; a missing measurement requires the whole conservative night. */
 export function stayWeatherWindow(date:string,kind:EntryKind,timeZone:string,stay:{startAt:string;endAt:string|null},sleep:TimeWindow|null):{window:TimeWindow;sleepWindow:TimeWindow|null}|null {
   const day=localDayWindow(date,timeZone);

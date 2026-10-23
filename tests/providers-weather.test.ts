@@ -32,12 +32,19 @@ describe("weather adapters", () => {
     expect(result.snapshots[0]).toMatchObject({ temperature: -8, cloudCover: null, precipitation: null, windSpeed: null });
   });
   it("preserves observed station and missing cloud cover with coverage", async () => {
+    let sourceValidity: string | null = null;
     const result = await fetchHistoricalWeather(coords, { startAt: "2026-10-22T00:00:00Z", endAt: "2026-10-23T00:00:00Z", timeZone: "Europe/Oslo" }, "synthetic-client", { now, fetch: async (input) => {
       const url = new URL(String(input));
-      if (url.pathname.includes("sources")) return Response.json({ data: [{ id: "SN-SYNTHETIC", name: "Synthetic station", geometry: { coordinates: [10, 60] } }] });
+      if (url.pathname.includes("sources")) {
+        // Frost's source validity filter takes calendar dates, unlike observation time ranges.
+        sourceValidity = url.searchParams.get("validtime");
+        return Response.json({ data: [{ id: "SN-SYNTHETIC", name: "Synthetic station", geometry: { coordinates: [10, 60] } }] });
+      }
+      expect(url.searchParams.get("referencetime")).toBe("2026-10-22T00:00:00Z/2026-10-23T00:00:00Z");
       if (url.pathname.includes("availableTimeSeries")) return Response.json({ data: [{ sourceId: "SN-SYNTHETIC:0", elementId: "air_temperature" }] });
       return Response.json({ data: [{ sourceId: "SN-SYNTHETIC:0", referenceTime: "2026-10-22T12:00:00Z", observations: [{ elementId: "air_temperature", value: 5, unit: "degC", qualityCode: 0 }] }] });
     } });
+    expect(sourceValidity).toBe("2026-10-22/2026-10-23");
     expect(result.snapshots[0]).toMatchObject({ source: "frost", type: "observed", cloudCover: null, temperature: 5, coverage: 0.25 });
     expect(result.stations[0]?.id).toBe("SN-SYNTHETIC");
     expect(result.availability).toHaveLength(1);

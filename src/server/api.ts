@@ -10,6 +10,7 @@ import { createCapture,getCapture,resolveCapture,undoCapture,deleteCapture,captu
 import { connectGarmin,disconnectGarmin } from "./connections";
 import { deleteAccount,exportAccount } from "./account";
 import { ProviderError } from "@/integrations/types";
+import { providerFailure } from "./provider-errors";
 import { createStayWithWeatherJobs,enqueueWeatherSync } from "./weather-jobs";
 import { createHealthEventWithInsights } from "./event-jobs";
 import { updateProfileWithInsights } from "./profile-jobs";
@@ -23,7 +24,11 @@ export async function handleApi(request:Request,path:string[]) {
   try{return await dispatch(request,path);}catch(error){
     if(error instanceof ZodError)return Response.json({error:{code:"INVALID_INPUT",message:"Kontroller opplysningene du har fylt inn."}},{status:400,headers});
     if(error instanceof HttpError)return Response.json({error:{code:error.code,message:error.message}},{status:error.status,headers});
-    if(error instanceof ProviderError)return Response.json({error:{code:"PROVIDER_UNAVAILABLE",message:"Vi fikk ikke hentet opplysninger fra datakilden. Prøv igjen, eller sjekk tilkoblingen under Meg."}},{status:503,headers});
+    if(error instanceof ProviderError){
+      const failure=providerFailure(error);
+      if(path.join('/')==='connections/garmin')console.warn('LifeHint Garmin connection failed',{upstreamStatus:error.status,category:failure.code});
+      return Response.json({error:{code:failure.code,message:failure.message}},{status:failure.status,headers});
+    }
     // No request bodies, SQL text, provider errors or health values are logged.
     return Response.json({error:{code:"SERVICE_UNAVAILABLE",message:"Tjenesten er ikke klar. Vent litt og prøv igjen."}},{status:503,headers});
   }

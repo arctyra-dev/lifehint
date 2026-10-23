@@ -11,7 +11,7 @@ describe("Garmin Personal API", () => {
       if (url.pathname.includes("usersummary/daily")) return Response.json({ calendarDate: "2026-10-22", totalSteps: 0, averageStressLevel: -1, bodyBatteryAtWakeTime: 72, bodyBatteryMostRecentValue: 34, bodyBatteryChargedValue: 51 });
       if (url.pathname.includes("dailySleep")) return Response.json({ id: 123, calendarDate: "2026-10-22", sleepTimeSeconds: 29000, sleepStartTimestampGMT: "2026-10-21T21:00:00", sleepEndTimestampGMT: "2026-10-22T05:30:00", sleepScores: { overall: { value: 81 } } });
       if (url.pathname.includes("hrv")) return Response.json({ hrvSummary: { calendarDate: "2026-10-22", lastNightAvg: 44, weeklyAvg: 49 } });
-      if (url.pathname.includes("weight")) return Response.json([{ samplePk: 345, calendarDate: "2026-10-22", weight: 71.5, timestampGMT: "2026-10-22T06:00:00Z" }]);
+      if (url.pathname.includes("weight")) return Response.json({ dailyWeightSummaries: [{ summaryDate: "2026-10-22", allWeightMetrics: [{ calendarDate: "2026-10-22", weight: 71.5, timestampGMT: "2026-10-22T06:00:00Z" }] }] });
       return new Response(null, { status: 204 });
     };
     const result = await fetchGarminDay("synthetic-token", "2026-10-22", { fetch: fetcher, now });
@@ -23,6 +23,18 @@ describe("Garmin Personal API", () => {
     expect(result.metrics.find((m) => m.code === "weight")?.value).toBe(71.5);
     expect(result.sleepSessions[0]).toMatchObject({ nightDate: "2026-10-22", startAt: "2026-10-21T21:00:00.000Z", durationSeconds: 29000, score: 81 });
     expect(result.rawRecords.map((r) => r.externalId)).toContain("summary:2026-10-22");
+  });
+  it("uses range-weight measurements and excludes adjacent values and averages when the requested day is empty", async () => {
+    let weightPath = "";
+    const result = await fetchGarminDay("synthetic", "2026-10-22", { now, fetch: async input => {
+      const url = new URL(String(input));
+      if (!url.pathname.includes("weight-service")) return new Response(null, { status: 204 });
+      weightPath = `${url.pathname}${url.search}`;
+      return Response.json({ dailyWeightSummaries: [], totalAverage: { weight: 68 }, previousDateWeight: { calendarDate: "2026-10-21", weight: 67, timestampGMT: "2026-10-21T06:00:00Z" }, nextDateWeight: { calendarDate: "2026-10-23", weight: 69, timestampGMT: "2026-10-23T06:00:00Z" } });
+    } });
+    expect(weightPath).toBe("/weight-service/weight/range/2026-10-22/2026-10-22?includeAll=true");
+    expect(result.metrics).toEqual([]);
+    expect(result.rawRecords).toHaveLength(1);
   });
   it("surfaces throttling for the worker to retry without repeating charged requests", async () => {
     let attempts = 0;
@@ -60,11 +72,19 @@ describe("Garmin Personal API", () => {
     expect(result.cursor).toEqual({ start: 1 });
   });
   it("exchanges a Personal key using ApiKey authorization", async () => {
+    const token=`eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({exp:1792836000})).toString('base64url')}.synthetic-signature`;
     const result = await testGarminKey("synthetic-key", { fetch: async (input, init) => {
       expect(String(input)).toBe("https://personal.connectapi.garmin.com/personalapitoken-service/personal-api/personal-api-key/token");
       expect(new Headers(init?.headers).get("Authorization")).toBe("ApiKey synthetic-key");
-      return Response.json({ access_token: "synthetic-access", expires_in: 86400 });
+      expect(new Headers(init?.headers).get("Accept")).toBe("*/*");
+      return new Response(`\n${token}\n`,{headers:{'Content-Type':'text/plain'}});
     }, now });
-    expect(result).toMatchObject({ accessToken: "synthetic-access", expiresAt: "2026-10-24T10:00:00.000Z" });
+    expect(result).toMatchObject({ accessToken: token, expiresAt: new Date(1792836000*1000).toISOString() });
+  });
+  it('rejects malformed or expired token responses without guessing validity or exposing the token',async()=>{
+    for(const payload of [{}, {exp:1}]){
+      const token=`e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.synthetic-signature`;
+      await expect(testGarminKey('synthetic-key',{now,fetch:async()=>new Response(token)})).rejects.toMatchObject({provider:'garmin',status:200,code:'invalid_token_response'});
+    }
   });
 });

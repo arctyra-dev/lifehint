@@ -8,12 +8,21 @@ const object = (data: unknown) => recordSchema.parse(data);
 const source = (externalId: string, now: string): SourceRef => ({ provider: "garmin", externalId, importedAt: now, knownAt: now });
 export interface GarminToken { accessToken: string; expiresAt: string }
 export async function testGarminKey(apiKey: string, options: ProviderOptions = {}): Promise<GarminToken> {
-  const response = await request("garmin", `${BASE}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: `ApiKey ${apiKey}`, Accept: "application/json" } }, options);
-  const data = object(await response.json());
-  // Personal API responses have used both JSON naming conventions; never guess token validity.
-  const token = z.string().min(1).parse(data.access_token ?? data.accessToken);
-  const seconds = z.number().positive().max(86400).parse(data.expires_in ?? data.expiresIn ?? 86400);
-  return { accessToken: token, expiresAt: new Date((options.now?.() ?? new Date()).getTime() + seconds * 1000).toISOString() };
+  const response = await request("garmin", `${BASE}/personalapitoken-service/personal-api/personal-api-key/token`, { method: "POST", headers: { Authorization: `ApiKey ${apiKey.trim()}`, Accept: "*/*" } }, options);
+  // Garmin's official client receives a bare JWT, not an OAuth JSON envelope.
+  // Read exp only for lifetime metadata; identity/authorization never comes from these claims.
+  const token = (await response.text()).trim();
+  try {
+    const parts=token.split('.');
+    if(parts.length!==3||parts.some(part=>!part||!/^[A-Za-z0-9_-]+$/.test(part)))throw new Error('Malformed JWT');
+    const payload=z.object({exp:z.number().int().positive()}).parse(JSON.parse(Buffer.from(parts[1],'base64url').toString('utf8')));
+    const expires=payload.exp*1000;
+    if(expires<=(options.now?.()??new Date()).getTime())throw new Error('Expired JWT');
+    return {accessToken:token,expiresAt:new Date(expires).toISOString()};
+  } catch {
+    // JSON/parser errors can embed the credential; return only fixed safe metadata.
+    throw new ProviderError('garmin',response.status,null,'invalid_token_response');
+  }
 }
 async function get(token: string, path: string, options: ProviderOptions) {
   const response = await request("garmin", `${BASE}${path}`, { headers: { Authorization: `Bearer ${token}`, Accept: "application/json" } }, options);
@@ -31,7 +40,7 @@ export async function fetchGarminDay(token: string, date: string, options: Provi
     ["summary", `/usersummary-service/usersummary/daily?calendarDate=${date}`],
     ["sleep", `/sleep-service/sleep/dailySleep?date=${date}`],
     ["hrv", `/hrv-service/hrv/${date}`],
-    ["weight", `/weight-service/weight/all/${date}/${date}`],
+    ["weight", `/weight-service/weight/range/${date}/${date}?includeAll=true`],
     ["heart_rate", `/wellness-service/wellness/dailyHeartRate?date=${date}`],
   ] as const;
   for (const [kind, path] of endpoints) {
@@ -45,8 +54,13 @@ export async function fetchGarminDay(token: string, date: string, options: Provi
     const externalId = `${kind}:${date}`; const ref = source(externalId, now);
     result.rawRecords.push({ kind, externalId, payload, localDate: date });
     if (kind === "weight") {
-      for (const item of z.array(recordSchema).parse(payload)) {
+      // Range responses include neighboring weights/averages for graph context.
+      // Only the requested day's actual measurements are observations.
+      const summaries=z.array(recordSchema).parse(object(payload).dailyWeightSummaries??[]);
+      const measurements=summaries.flatMap(summary=>z.array(recordSchema).parse(summary.allWeightMetrics??(summary.latestWeight?[summary.latestWeight]:[])));
+      for (const item of measurements) {
         const localDate = validDate(z.string().parse(item.calendarDate));
+        if(localDate!==date){result.warnings.push("weight: date_mismatch; raw response retained without normalized observations");continue;}
         const at = utcTimestamp(item.timestampGMT);
         if (!at) { result.warnings.push("weight: missing measurement timestamp"); continue; }
         metric(result, "weight", "Vekt", item.weight, "kg", localDate, source(`weight:${at}`, now));

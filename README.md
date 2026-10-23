@@ -36,7 +36,7 @@ pnpm verify
 
 Verifikasjon bruker egen app **3018**, API **55331**, database **55332** og innboks **55334**. Utviklingsdata nullstilles aldri. Databasetester nekter alle andre adresser. En eksisterende Chromium kan velges med `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH`. Enkeltkontroller finnes som `pnpm lint`, `pnpm typecheck`, `pnpm test`, `pnpm test:e2e` og `pnpm build`; databasetestene krever eksplisitt `LIFEHINT_TEST_DATABASE_URL` fra testmiljøet.
 
-Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost. De reelle integrasjonstestene og private importavstemmingene dokumenteres i ignorerte lokale rapporter.
+Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost. Reelle integrasjonstester og begge private importavstemmingene er også gjennomført; rapportene oppbevares i ignorerte lokale filer.
 
 ## Tilkoblinger og private data
 
@@ -78,4 +78,4 @@ node --conditions=react-server --import tsx scripts/recover-local-owner.ts --con
 
 Dette er begrenset til LifeHints lokale utviklingsdatabase. Det fjerner bekreftede faktorer, tilbakekaller økter og ugyldiggjør jobber, slik at eieren må logge inn igjen. Bruk det kun ved faktisk gjenoppretting.
 
-Produktkrav og utviklingsplan ligger i [docs/product-spec.md](docs/product-spec.md) og [utviklingsplanen](docs/superpowers/plans/2026-10-23-lifehint-local-first-draft.md). Første lokale utkast er fortsatt under integrasjonskontroll; publisering og domenekjøp inngår ikke.
+Produktkrav og utviklingsplan ligger i [docs/product-spec.md](docs/product-spec.md) og [utviklingsplanen](docs/superpowers/plans/2026-10-23-lifehint-local-first-draft.md). Første lokale utkast er verifisert med reell Garmin-import og gjentatt synkronisering, Frost-lagring og dagsvisning, OpenAI-teksttolking og begge historiske importer. Tale er utsatt; publisering og domenekjøp inngår ikke.

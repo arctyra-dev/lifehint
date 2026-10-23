@@ -109,7 +109,9 @@ describe.skipIf(!url)("worker persisted binding",()=>{
       const arrival=await claimed("sync_weather",{date:"2026-10-10",kind:"night"});await handleJob(arrival,new AbortController().signal);await complete(arrival);
       expect(requests).toHaveLength(0);
       const nextNight=await claimed("sync_weather",{date:"2026-10-11",kind:"night"});await handleJob(nextNight,new AbortController().signal);await complete(nextNight);
-      expect(requests).toHaveLength(3);expect(requests.every(request=>request.window==="2026-10-10T18:00:00.000Z/2026-10-11T06:00:00.000Z")).toBe(true);
+      expect(requests).toHaveLength(3);
+      expect(requests.find(request=>request.path==='/sources/v0.jsonld')?.window).toBe('2026-10-10/2026-10-11');
+      expect(requests.filter(request=>request.path!=='/sources/v0.jsonld').every(request=>request.window==="2026-10-10T18:00:00.000Z/2026-10-11T06:00:00.000Z")).toBe(true);
       const [snapshot]=await db`select * from public.weather_snapshots where user_id=${owner} and date='2026-10-11' and place_version_id=${version.id}`;
       expect(snapshot.data).toMatchObject({date:"2026-10-11",kind:"night",type:"observed",temporalCoverage:1,timeWindow:{startAt:"2026-10-10T18:00:00.000Z",endAt:"2026-10-11T06:00:00.000Z"},sleepWindow:{startAt:"2026-10-10T21:00:00.000Z",endAt:"2026-10-11T05:00:00.000Z"}});
       const [raw]=await db`select data from public.raw_records where user_id=${owner} and source_provider='frost' and external_id=${`observed:${version.id}:2026-10-11:night`}`;

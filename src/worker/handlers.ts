@@ -13,7 +13,7 @@ import { selectCanonicalSleep } from "../server/source-selection";
 import { measureAudio } from "./audio";
 import { persistGarminTx } from "./persistence";
 import { callBudget, captureItems, dateOffset, garminWindow, localDate, localDayWindow, OPENAI_RATES, retryDelay, usageCost, type CallKind } from "./policy";
-import { stayWeatherWindow,type TimeWindow } from "./weather-windows";
+import { stayWeatherWindow,weatherTemporalCoverage,type TimeWindow } from "./weather-windows";
 import { garminCursor,type GarminChain } from "./garmin-chain";
 import { invalidateAndScheduleInsightsTx } from "../server/insight-refresh";
 import { buildContextInsights } from "../domain/context-analysis";
@@ -239,7 +239,7 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
     const midpoint=(Date.parse(location.startAt)+Date.parse(location.endAt))/2;
     const points=snapshots.filter(s=>isHistorical?Date.parse(s.observedAt)>=Date.parse(location.startAt)&&Date.parse(s.observedAt)<Date.parse(location.endAt):s.date===locations.date).sort((a,b)=>Math.abs(Date.parse(a.observedAt)-midpoint)-Math.abs(Date.parse(b.observedAt)-midpoint));
     if(!points.length)continue;
-    const temporalCoverage=Math.min(1,new Set(points.map(point=>point.observedAt)).size/Math.max(1,(Date.parse(location.endAt)-Date.parse(location.startAt))/3600000));
+    const temporalCoverage=weatherTemporalCoverage(points,location);
     const point={...points[0],date:locations.date,timeZone:location.data.timeZone,observedLocalDate:points[0].date,kind:location.kind,coverage:points[0].coverage*temporalCoverage,temporalCoverage,observedPoints:new Set(points.map(point=>point.observedAt)).size,placeName:location.data.name??"Valgt sted"};
     const hash=snapshotInputHash([location.id,location.kind,location.startAt,location.endAt,location.sleepWindow,location.windowSource,point.type,point.observedAt,point.temperature,point.cloudCover,point.precipitation,point.windSpeed,point.stationId,temporalCoverage]);
     await withActiveJob(job,async tx=>{

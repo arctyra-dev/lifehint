@@ -25,7 +25,7 @@
 - [x] Persist specification/plan/rules, isolated feature branch and first commit.
 - [x] Pin/install dependencies; set common contracts and shadcn primitives.
 - [x] Configure local/test Supabase isolation, safe setup/stop/type commands, CI/local verification and durable progress ledger.
-- [x] Secure own-OpenAI-key selection and local storage through the coordinator; Garmin/Frost credentials remain pending.
+- [x] Secure own-OpenAI-key selection and local storage through the coordinator; Garmin and Frost privately configured and verified.
 - [x] Verify empty checkout setup and no impact on Voysa.
 
 ### Task 1: Data, auth and vertical API
@@ -47,7 +47,7 @@
 - [x] Durable queue, worker scheduler, paging, cursors, retry/backoff, seven-day refresh, target 90-day backfill subject to actual API access.
 - [x] MET/Frost adapters with source attribution, caching, historical/current type separation and coverage; places remain private.
 - [x] Tests: retry/idempotency, token failure, job interruption, disconnect during import, missing weather and revised source data.
-- [ ] Coordinator verifies real Garmin and weather; no undocumented lifestyle endpoints; review the task.
+- [x] Coordinator verifies real Garmin and weather; no undocumented lifestyle endpoints; review the task.
 
 ### Task 4: Historical import
 - [x] Private prototype and sheet exports, dry-run-first CLI import, owner mapping/import batches/source provenance and reconciliation report.
@@ -74,20 +74,24 @@
 ### Task 7: PWA, privacy and local handoff
 - [x] Manifest/icons/static-only worker/install/update flow, export/disconnect/delete including raw/revisions/AI traces.
 - [x] Full test/build/lint/type and browser desktop/mobile/theme checks; independent integrated review.
-- [ ] Real Garmin, OpenAI, weather and both imports documented privately; synthetic demo needs no provider keys.
+- [x] Real Garmin, OpenAI, weather and both imports documented privately; synthetic demo needs no provider keys.
 - [x] README startup/stop/restart/recovery, technical job/provider status and known actual source limitations.
-- [ ] Final requirement-by-requirement audit. Goal complete only if every required acceptance item is proven.
+- [x] Final requirement-by-requirement audit. All required acceptance items for the local draft are proven; speech remains explicitly deferred.
 
 ## Execution defaults
 Local Node worker replaces cloud Cron/Edge transport for this draft. Local mail inbox replaces production SMTP. Demo/test users isolated from private real-user records; independent fixtures never call live providers. No push/deploy/domain purchase in this plan. Missing external credentials are blocked acceptance items while independent implementation proceeds.
 
 ## Verification checkpoint, 2026-10-23
 
-Local checks pass with 152 unit/database tests, 22 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Live MET forecast retrieval was verified. Native OS installation is a user/device handoff, not an automated acceptance claim.
+Local checks pass with 165 unit/database tests, 23 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, masked Garmin-key retry, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Native OS installation is a user/device handoff, not an automated acceptance claim.
 
 Clean checkout verification passed using committed files without private inputs: frozen dependency installation, type generation/check, production build and the documented local setup against the preserved LifeHint backend. Actual Docker publications are explicitly bound to 127.0.0.1 and checked after startup; the network-default workaround alone proved insufficient on Docker Desktop. Both LifeHint stacks were corrected without changing Voysa containers.
 
-Required outstanding acceptance remains actual Garmin Personal import and Frost historical weather, using privately configured credentials. The own OpenAI key is securely configured locally. Live Norwegian technical-text extraction, worker persistence, budget settlement and undo passed on a disposable integration identity in the isolated test database, without personal health data. Speech is deferred by the user. The remaining external acceptance items keep the full goal incomplete.
+Real Garmin Personal acceptance passed through the app, Vault and ordinary worker pipeline: full 90-day initial import, activities and subsequent seven-day refresh. Source values, units, sleep times/stages, activities and provenance were reconciled against the stored API responses; the refresh preserved record counts and source identities. Garmin rate-limit backoff was exercised and respected. Token exchange now follows Garmin's bare-JWT response, and weight import uses the documented range envelope without importing neighboring-day context.
+
+Real MET retrieval and Frost historical weather passed. A user-confirmed historical stay produced observations through the normal worker, database and day view; repeated retrieval preserved the snapshot count. Observation bounds and attribution are retained. Missing cloud cover remains unknown, and temporal coverage counts occupied hourly slots independently of station/sample density.
+
+The own OpenAI key is securely configured locally. Live Norwegian technical-text extraction, worker persistence, budget settlement and undo passed on a disposable integration identity in the isolated test database, without personal health data. Speech is deferred by the user. All required live integrations and both private imports are now verified for the first local draft.
 
 ## Refinement pass, 2026-10-23
 
