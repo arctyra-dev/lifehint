@@ -1,6 +1,7 @@
 node_modules/
 .next/
 .next-test/
+next-env.d.ts
 out/
 .env*
 !.env.example

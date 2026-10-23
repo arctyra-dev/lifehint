@@ -14,7 +14,7 @@
     "build": "next build",
     "start": "next start --hostname localhost --port 3008",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
