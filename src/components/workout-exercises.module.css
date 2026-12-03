@@ -21,7 +21,7 @@
 .original summary { width: fit-content; cursor: pointer; padding-block: 8px; }
 .original summary:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 3px; }
 .original p { margin-top: 8px; }
-.reorder { display: flex; gap: 2px; justify-content: end; flex-wrap: wrap; max-width: 126px; }
+.reorder { display: flex; gap: 2px; justify-content: end; flex-wrap: wrap; }
 .handle { touch-action: none; cursor: grab; }
 .handle:active { cursor: grabbing; }
 .instructions { margin: 0; color: var(--muted-foreground); font-size: .8rem; line-height: 1.5; }
