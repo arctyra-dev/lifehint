@@ -202,7 +202,9 @@ test("automatic capture requires saving overlapping manual changes first", async
   await expect(day.getByText("Lagre endringene i skjemaet før automatisk registrering.", { exact: true })).toBeVisible();
   expect(state.captures()).toBe(0);
   await day.getByLabel("Kort notat",{exact:true}).blur();
-  await expect(day.getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await expect.poll(() => state.input()).toMatchObject({ note: "Mitt syntetiske manuelle utkast." });
   await expect(day.getByRole("button", { name: "Tolk og registrer", exact: true })).toBeEnabled();
-  expect(state.input()).toMatchObject({ note: "Mitt syntetiske manuelle utkast." });
+  await expect(day.getByLabel("Beskriv dagen", { exact: true })).toHaveValue("Uavhengig syntetisk beskrivelse.");
+  await expect(day.getByRole("status").filter({hasText:"Utkastet er ikke lagret ennå."})).toBeVisible();
+  expect(state.captures()).toBe(0);
 });
