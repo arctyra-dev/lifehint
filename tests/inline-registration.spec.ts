@@ -99,7 +99,12 @@ test("conflicting stays require explicit place confirmation before manual or tex
   await expect(day.getByRole("button", { name: "Fyll ut med KI", exact: true })).toBeDisabled();
   await day.getByRole("button", { name: /endre sted for dagen$/ }).click();
   await page.getByRole("dialog").getByRole("combobox", { name: "Velg sted", exact: true }).click();
+  const savePlace = page.waitForResponse(response => new URL(response.url()).pathname === "/api/day" && response.request().method() === "PUT");
   await page.getByRole("option", { name: "Sted ikke oppgitt", exact: true }).click();
-  await expect(day.getByRole("status")).toContainText("Lagret");
+  const response = await savePlace;
+  expect(response.ok()).toBe(true);
+  expect(response.request().postDataJSON()).toMatchObject({ date: "2026-10-22", kind: "day", placeId: null });
+  await expect(day.getByLabel("Beskriv dagen")).toHaveValue("Syntetisk test");
+  await expect(day.getByRole("status")).toContainText("Utkastet er ikke lagret ennå.");
   await expect(day.getByRole("button", { name: "Fyll ut med KI", exact: true })).toBeEnabled();
 });
