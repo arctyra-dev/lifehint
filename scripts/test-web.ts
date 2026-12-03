@@ -7,7 +7,7 @@ const target = JSON.parse(readFileSync(".local/test-env.json", "utf8")) as { dat
 assertTestDatabase(target.databaseUrl);
 if (new URL(target.apiUrl).port !== "55331") throw new Error("Refusing mismatched LifeHint test API.");
 const require = createRequire(import.meta.url);
-const child = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--hostname", "localhost", "--port", "3018"], {
+const child = spawn(process.execPath, [require.resolve("next/dist/bin/next"), "dev", "--webpack", "--hostname", "localhost", "--port", "3018"], {
   stdio: "inherit", windowsHide: true,
   env: { ...process.env, LIFEHINT_BUILD_DIR: ".next-test", DATABASE_URL: target.databaseUrl, NEXT_PUBLIC_SUPABASE_URL: target.apiUrl, NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: target.publishableKey, SUPABASE_SERVICE_ROLE_KEY: target.serviceKey, LIFEHINT_OWNER_EMAIL: "owner@lifehint.test", OPENAI_API_KEY: "", FROST_CLIENT_ID: "" },
 });

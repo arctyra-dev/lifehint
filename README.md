@@ -17,7 +17,7 @@ LifeHint bruker app-port **3008**, Supabase API **55321**, Postgres **55322**, S
 
 Bruk `local:setup` for oppstart. Hjelperen setter eksplisitte localhost-bindinger og kontrollerer Docker-portene før den melder klar; Docker Desktop kan ignorere nettverkets standardbinding. Den endrer ingen globale Docker-innstillinger. Hvis en eldre LifeHint-instans bruker andre bindinger, stopp bare LifeHint med `local:stop` og kjør oppsettet på nytt. Data bevares.
 
-`pnpm dev` starter web og en egen køarbeider. Arbeideren må kjøre for synkronisering, teksttolking og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
+`pnpm dev` starter HTTPS på localhost:3008 med Nexts Webpack-valg og en egen køarbeider. Arbeideren må kjøre for synkronisering, teksttolking og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
 
 Ved separat feilsøking starter `pnpm dev:web` bare web med det samme lokale sertifikatet, og `pnpm dev:worker` bare køarbeideren.
 
@@ -40,7 +40,7 @@ Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost
 
 ## Tilkoblinger og private data
 
-- Garmin Personal-nøkkel legges inn under **Meg** etter fersk innlogging. Den lagres i Supabase Vault, aldri i nettleserlagring. Tilgjengelige målinger avhenger av Personal-APIet. Livsstilsloggføring støttes ikke uten et dokumentert endepunkt. Frakobling ugyldiggjør aktive jobber.
+- Garmin Personal-nøkkel legges inn under **Innstillinger** etter fersk innlogging. Den lagres i Supabase Vault, aldri i nettleserlagring. Tilgjengelige målinger avhenger av Personal-APIet. Livsstilsloggføring støttes ikke uten et dokumentert endepunkt. Frakobling ugyldiggjør aktive jobber.
 - OpenAI-nøkkel opprettes gjennom den sikre Platform-flyten og lagres server-side i ignorert `.env.local`. KI krever samtykke. Førsteutgaven bruker skjema og valgfri teksttolking; taleopptak er satt på vent. Tekst kan lagres automatisk når det er slått på, med kvittering og angre. Medisinske og tvetydige opplysninger krever gjennomgang.
 - MET gir værvarsel. Historiske observasjoner krever `FROST_CLIENT_ID`, stasjonsdekning og et eksplisitt bekreftet sted/tidsrom. Prognose og målt vær vises separat. Nåværende koordinater antas aldri å gjelde historiske datoer.
 - Lufttrykk vises i hPa, redusert til havnivå, når værkilden har det. Stasjonstrykk og QNH blandes ikke inn. Månefase og belyst prosent beregnes lokalt med Astronomy Engine for kl. 12 i stedets tidssone på den valgte datoen, ellers profilens tidssone. Måneopplysningene er beregnet kontekst og krever ingen ekstra API-nøkkel.
@@ -48,7 +48,7 @@ Automatiserte tester beviser ikke faktisk tilgang til Garmin, OpenAI eller Frost
 
 Det offentlige repoet skal aldri inneholde reelle helsedata, stedkoordinater, lyd, nøkler eller private eksportfiler. `.local/`, `.env*` og sertifikater er ignorert. PWAen cacher bare statiske ikoner; den tilbyr ikke frakoblet journalføring. Bare temavalg lagres som nettleserpreferanse.
 
-Under **Meg → LifeHint som app** finnes installasjon når nettleseren tilbyr det, eller instruksjoner for nettlesermenyen og Safari på iPhone/iPad. Oppdateringer kan kontrolleres og aktiveres der uten sideinnlasting. Lagre journal og utkast før du deretter velger å laste siden på nytt; da vises en egen advarsel om ulagrede endringer. Appen laster aldri siden på nytt automatisk ved en oppdatering.
+Under **Innstillinger → LifeHint som app** finnes installasjon når nettleseren tilbyr det, eller instruksjoner for nettlesermenyen og Safari på iPhone/iPad. Oppdateringer kan kontrolleres og aktiveres der uten sideinnlasting. Lagre journal og utkast før du deretter velger å laste siden på nytt; da vises en egen advarsel om ulagrede endringer. Appen laster aldri siden på nytt automatisk ved en oppdatering.
 
 ## Beregninger og etterregistrering
 
@@ -80,3 +80,31 @@ node --conditions=react-server --import tsx scripts/recover-local-owner.ts --con
 Dette er begrenset til LifeHints lokale utviklingsdatabase. Det fjerner bekreftede faktorer, tilbakekaller økter og ugyldiggjør jobber, slik at eieren må logge inn igjen. Bruk det kun ved faktisk gjenoppretting.
 
 Produktkrav og utviklingsplan ligger i [docs/product-spec.md](docs/product-spec.md) og [utviklingsplanen](docs/superpowers/plans/2026-10-23-lifehint-local-first-draft.md). Første lokale utkast er verifisert med reell Garmin-import og gjentatt synkronisering, Frost-lagring og dagsvisning, OpenAI-teksttolking og begge historiske importer. Tale er utsatt; publisering og domenekjøp inngår ikke.
+
+
+## Daglig bruk
+
+Hovedmenyen har I dag, Dagbok, Innsikt, Trening og Helse. Registrer er tilgjengelig fra alle skjermene. Dagbok samler dag og natt etter dato; Utvikling viser valgte målinger. Innstillinger samler profil, steder, tilkoblinger, tema, installasjon og datakontroll. Den tidligere adressen `/me` videresender til `/settings`.
+
+Innsikt henter bare gjeldende sammendrag med 20 per side (maksimalt 50). Grunnlag og tidligere vurderinger lastes ved åpning. Vanlige lesekall har 30 sekunders tidsavbrudd og kan prøves igjen; lagring gjentas ikke automatisk.
+
+Vær oppsummeres per lokalt døgn og bekreftet sted/opphold, med målt vær skilt fra varselet for resten av dagen. Nedbør summeres bare for komplette intervaller. Delvis dekning og manglende målinger vises som det. Eldre punktmålinger beholder sin opprinnelige betydning.
+## Gjennomgått sortering av eldre treningsopplegg
+
+`scripts/reconcile-training.ts` lager et privat forslag fra en eksplisitt Supabase CLI-lest kildesnapshot. Kjør med `node --conditions=react-server --import tsx scripts/reconcile-training.ts --remote .local/training-reconciliation/remote-training.json`. Standard er dry-run. Kontroller gruppering, rekkefølge og hele kildegrunnlaget før planens `reviewed` settes til `true`; bruk deretter `--plan <privat-plan> --apply`. Kildeprosjektet leses med eksplisitt CLI-prosjektreferanse, uten å koble repoet til det eller skrive til skyen.
+
+Bare entydige, uendrede øvelsesgrupper blir låste maler under Trening → Økter. Originalene beholdes, og uavklart innhold forblir til gjennomgang. Kildemapping lager ingen Garmin-koblinger eller gjennomføringer. Gjenkjøring av samme plan lager ikke duplikater. Planer, kildeinnhold og rapporter må ligge i ignorert `.local`.
+
+## Felles øvelsesregister
+
+Trening har Økter og Øvelser. Velg søkbare øvelser til en ny økt; personlige sett, repetisjoner og notater holdes på økten. Manglende generelle øvelser kan opprettes med eksplisitt samtykke til deling med alle brukere. Eldre låste opplegg og aktivitetskoblinger endres ikke. `/health/training` videresender til `/training`.
+
+Exercise data by [RepDB (repdb.co)](https://repdb.co/). RepDBs gratisbibliotek brukes inne i appen med kreditering under [Free Tier License v1.0](https://github.com/RepDB/exercise-dataset/blob/main/LICENSE-DATA.md). Leverandørens JSON/bilder skal ikke legges i dette offentlige repoet eller viderepubliseres som eget datasett/API. Hent offentlig JSON fra `https://exercise-dataset.com/exercises.json` til ignorert `.local/`, og kjør `pnpm exec tsx scripts/import-exercises.ts .local/exercises.json` for validering uten skriver. Kontroller kilde/lisens, bruk `--retrieved-at <ISO-tidspunkt>` for hentetid og `--apply` for atomisk lokal import. Kildesnapshot, metadata og lisens bevares privat. Navnekollisjoner beholdes til gjennomgang uten overskriving.
+
+RepDB-tekst er på engelsk, mens appgrensesnittet er norsk; vanlige øvelser har norske søkealiaser. Kildeklassifiseringer støtter søk og senere beskrivende analyser, men MET-/sikkerhetstagger utleder ikke kalorier, medisinsk egnethet eller måloppnåelse.
+
+## Stedssøk
+
+Stedssøk bruker [Photon](https://github.com/komoot/photon) med OpenStreetMap-data, uten konto eller API-nøkkel. Valgte koordinater og kildeidentitet lagres i databasen; tidligere Mapbox-steder og historiske stedversjoner beholdes. Søk dekker adresser og geografiske stedsnavn. Tidssonen beregnes lokalt med `geo-tz/all`. Den offentlige Photon-serveren tillater moderat bruk, men gir ingen oppetidsgaranti; løsningen er beregnet på dagens private bruk. Søkeord sendes fra serveren til Photon og mellomlagres ikke. Ingen søk bruker Mapbox Geocoding eller faller tilbake til Permanent.
+
+Kartforhåndsvisning bruker fortsatt den separate Mapbox Static Images-tjenesten. Den kan konfigureres med `MAPBOX_ACCESS_TOKEN` i den ignorerte `.env.local`; nøkkelen brukes bare på serveren, aldri i en `NEXT_PUBLIC_`-variabel. Kart er valgfritt: stedssøk og lagring virker uten nøkkelen. Mapbox-kartbruk har egne priser og kvoter, uavhengig av geokoding.

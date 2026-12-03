@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { DEFAULT_FACTORS, type CaptureItem, type EntryKind, type Insight } from "../contracts";
+import { type CaptureItem, type EntryKind, type Insight } from "../contracts";
+import { captureFactorSuggestions } from "../domain/factors";
 import { buildInsights, snapshotInputHash } from "../domain/analysis";
 import { fetchGarminActivities, fetchGarminDay, testGarminKey } from "../integrations/garmin";
 import { explainInsights, extractCapture, transcribeAudio, type ProviderUsage } from "../integrations/openai";
@@ -13,7 +14,8 @@ import { selectCanonicalSleep } from "../server/source-selection";
 import { measureAudio } from "./audio";
 import { persistGarminTx } from "./persistence";
 import { callBudget, captureItems, dateOffset, garminWindow, localDate, localDayWindow, OPENAI_RATES, retryDelay, usageCost, type CallKind } from "./policy";
-import { stayWeatherWindow,weatherTemporalCoverage,type TimeWindow } from "./weather-windows";
+import { dayStayWeatherWindow,stayWeatherWindow,weatherTemporalCoverage,type TimeWindow } from "./weather-windows";
+import { summarizeWeatherDay, type WeatherDailyLocation } from "../domain/weather-daily";
 import { garminCursor,type GarminChain } from "./garmin-chain";
 import { invalidateAndScheduleInsightsTx } from "../server/insight-refresh";
 import { buildContextInsights } from "../domain/context-analysis";
@@ -73,7 +75,7 @@ async function capture(job:ClaimedJob,signal:AbortSignal){
       await tx`delete from private.capture_audio where user_id=${job.userId} and capture_id=${captureId}`;
     });
   }
-  const context={selectedDate:dateText(state.row.date),kind:state.row.kind as EntryKind,recordedAt:new Date(state.row.created_at).toISOString(),timeZone:state.profile.time_zone as string,allowedFactors:DEFAULT_FACTORS.map(({code,label})=>({code,label}))};
+  const context={selectedDate:dateText(state.row.date),kind:state.row.kind as EntryKind,recordedAt:new Date(state.row.created_at).toISOString(),timeZone:(state.row.context_time_zone??state.profile.time_zone) as string,allowedFactors:captureFactorSuggestions(state.row.kind as EntryKind,text).map(({code,label})=>({code,label}))};
   if(Buffer.byteLength(JSON.stringify({text,context}),"utf8")>90_000)throw new Error("OPENAI_INPUT_TOO_LARGE");
   const extraction=await aiCall(job,"extraction",signal,options=>extractCapture(text,context,options),captureId);
   await withActiveJob(job,async tx=>{
@@ -82,7 +84,7 @@ async function capture(job:ClaimedJob,signal:AbortSignal){
     if(!current || !["queued","transcribing","extracting"].includes(current.status))throw Object.assign(new Error("Capture changed"),{code:"JOB_CANCELLED"});
     const [entry]=await tx`select revision from public.daily_entries where user_id=${job.userId} and date=${context.selectedDate} and kind=${context.kind}`;
     const unchanged=(entry?.revision??0)===current.base_revision;
-    const items=captureItems(extraction.items,context.selectedDate,context.kind,Boolean(profile.auto_log)&&unchanged);
+    const items=captureItems(extraction.items,context.selectedDate,context.kind,current.mode!=="draft"&&Boolean(profile.auto_log)&&unchanged);
     // The resolver must see draft items first, then atomically apply the selected saved states.
     for(const item of items)await tx`insert into public.capture_items(id,user_id,capture_id,data) values(${item.id},${job.userId},${captureId},${tx.json({...item,status:"draft"} as never)})`;
     if(!items.length){
@@ -189,7 +191,7 @@ async function insights(job:ClaimedJob,signal:AbortSignal){
   });
 }
 
-interface WeatherLocation { id:string; data:{latitude:number;longitude:number;timeZone:string;name?:string}; kind:EntryKind;entryIds:string[];startAt:string;endAt:string;windowSource:"explicit_entry"|"confirmed_stay";sleepWindow:TimeWindow|null }
+interface WeatherLocation { id:string; stayId?:string; data:{latitude:number;longitude:number;timeZone:string;name?:string}; kind:EntryKind;entryIds:string[];startAt:string;endAt:string;windowSource:"explicit_entry"|"confirmed_stay";sleepWindow:TimeWindow|null }
 async function weather(job:ClaimedJob,signal:AbortSignal){
   const locations=await withActiveJob(job,async tx=>{
     const profile=await profileTx(tx,job);
@@ -212,13 +214,19 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
       for(const kind of kinds){
         if(stay.kind!=="both"&&stay.kind!==kind)continue;
         const [explicit]=await tx`select id,place_version_id from public.daily_entries where user_id=${job.userId} and date=${date} and place_id is not null and kind=${kind} limit 1`;
-        if(explicit&&explicit.place_version_id!==stay.place_version_id)continue;
-        const bounds=stayWeatherWindow(date,kind,stay.data.timeZone,{startAt:new Date(stay.start_at).toISOString(),endAt:stay.end_at?new Date(stay.end_at).toISOString():null},sleepWindow);
-        if(bounds)result.push({id:stay.place_version_id,data:stay.data,kind,entryIds:explicit?[explicit.id]:[],...bounds.window,windowSource:"confirmed_stay",sleepWindow:bounds.sleepWindow});
+        if(kind!=="day"&&explicit&&explicit.place_version_id!==stay.place_version_id)continue;
+        const stayBounds={startAt:new Date(stay.start_at).toISOString(),endAt:stay.end_at?new Date(stay.end_at).toISOString():null};
+        const dayBounds=kind==="day"?dayStayWeatherWindow(date,stay.data.timeZone,stayBounds):null;
+        const bounds=kind==="day"?(dayBounds?{window:dayBounds,sleepWindow:null}:null):stayWeatherWindow(date,kind,stay.data.timeZone,stayBounds,sleepWindow);
+        if(bounds)result.push({id:stay.place_version_id,stayId:stay.id,data:stay.data,kind,entryIds:explicit?.place_version_id===stay.place_version_id?[explicit.id]:[],...bounds.window,windowSource:"confirmed_stay",sleepWindow:bounds.sleepWindow});
       }
     }
-    return {date,locations:result.slice(0,8)};
+    return {date,locations:result.filter(location=>location.windowSource!=="explicit_entry"||!result.some(other=>other.windowSource==="confirmed_stay"&&other.kind===location.kind&&other.id===location.id)).slice(0,8)};
   });
+  // Freeze a complete-hour split for the whole job; repeated retrieval of unchanged
+  // provider data within the hour does not manufacture another derived version.
+  const summaryNow=new Date(Math.floor(Date.now()/3600000)*3600000).toISOString();
+  const prepared: {location:WeatherLocation;point:WeatherSnapshot;raw:unknown;isHistorical:boolean;temporalCoverage:number;snapshots:WeatherSnapshot[]}[]=[];
   for(const location of locations.locations){
     if(typeof location.data.latitude!=="number" || typeof location.data.longitude!=="number")continue;
     const coords={latitude:location.data.latitude,longitude:location.data.longitude};
@@ -229,25 +237,36 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
       const endAt=new Date(Math.min(Date.parse(location.endAt),Date.now())).toISOString();
       const startAt=new Date(Math.max(Date.parse(location.startAt),Date.parse(endAt)-31*86400000)).toISOString();
       if(startAt>=endAt)continue;
-      const result=await fetchHistoricalWeather(coords,{startAt,endAt,timeZone:location.data.timeZone},process.env.FROST_CLIENT_ID,{signal:timeout(signal)});
+      const result=await fetchHistoricalWeather(coords,{startAt,endAt,timeZone:location.data.timeZone,includePrecipitationEnd:location.kind==="day"},process.env.FROST_CLIENT_ID,{signal:timeout(signal)});
       snapshots=result.snapshots;raw={raw:result.raw,stations:result.stations,availability:result.availability,attribution:result.attribution};
     }else{
       const old=await withActiveJob(job,async tx=>{await profileTx(tx,job);const [row]=await tx`select data from public.raw_records where user_id=${job.userId} and source_provider='met' and external_id=${`forecast:${location.id}`} limit 1`;return row?.data as ForecastResult|undefined;});
       cache=await fetchForecast(coords,{signal:timeout(signal),timeZone:location.data.timeZone,cached:old});snapshots=cache.snapshots;raw=cache;
+      if(location.kind==="day"&&process.env.FROST_CLIENT_ID&&location.startAt<summaryNow){
+        const observed=await fetchHistoricalWeather(coords,{startAt:location.startAt,endAt:new Date(Math.min(Date.parse(location.endAt),Date.parse(summaryNow))).toISOString(),timeZone:location.data.timeZone,includePrecipitationEnd:true},process.env.FROST_CLIENT_ID,{signal:timeout(signal)});
+        snapshots=[...snapshots,...observed.snapshots];
+        // Keep the reusable MET cache shape intact, with observed evidence alongside it.
+        raw={...cache,observed:{raw:observed.raw,stations:observed.stations,availability:observed.availability}};
+      }
     }
     // One displayed observation, not an invented daily mean. Complete station/time coverage is retained.
     const midpoint=(Date.parse(location.startAt)+Date.parse(location.endAt))/2;
-    const points=snapshots.filter(s=>isHistorical?Date.parse(s.observedAt)>=Date.parse(location.startAt)&&Date.parse(s.observedAt)<Date.parse(location.endAt):s.date===locations.date).sort((a,b)=>Math.abs(Date.parse(a.observedAt)-midpoint)-Math.abs(Date.parse(b.observedAt)-midpoint));
+    const points=snapshots.filter(s=>isHistorical?Date.parse(s.observedAt)>=Date.parse(location.startAt)&&Date.parse(s.observedAt)<Date.parse(location.endAt):s.type==="forecast"&&s.date===locations.date).sort((a,b)=>Math.abs(Date.parse(a.observedAt)-midpoint)-Math.abs(Date.parse(b.observedAt)-midpoint));
     if(!points.length)continue;
     const temporalCoverage=weatherTemporalCoverage(points,location);
     const point={...points[0],date:locations.date,timeZone:location.data.timeZone,observedLocalDate:points[0].date,kind:location.kind,coverage:points[0].coverage*temporalCoverage,temporalCoverage,observedPoints:new Set(points.map(point=>point.observedAt)).size,placeName:location.data.name??"Valgt sted"};
-    const hash=snapshotInputHash([location.id,location.kind,location.startAt,location.endAt,location.sleepWindow,location.windowSource,point.type,point.observedAt,point.temperature,point.cloudCover,point.precipitation,point.windSpeed,point.airPressure,point.stationId,temporalCoverage]);
+    prepared.push({location,point,raw,isHistorical,temporalCoverage,snapshots});
+  }
+  for(const {location,point,raw,isHistorical,temporalCoverage} of prepared){
+    const summaryLocations:WeatherDailyLocation[]=prepared.filter(item=>item.location.kind==="day").map(item=>({placeVersionId:item.location.id,stayId:item.location.stayId,timeZone:item.location.data.timeZone,placeName:item.location.data.name??"Valgt sted",startAt:item.location.startAt,endAt:item.location.endAt,points:item.snapshots}));
+    const dailySummary=location.kind==="day"?summarizeWeatherDay({date:locations.date,timeZone:location.data.timeZone,now:summaryNow,locations:summaryLocations}):undefined;
+    const hash=snapshotInputHash([location.id,location.kind,location.startAt,location.endAt,location.sleepWindow,location.windowSource,point.type,point.observedAt,point.temperature,point.cloudCover,point.precipitation,point.windSpeed,point.airPressure,point.stationId,temporalCoverage,dailySummary??null]);
     await withActiveJob(job,async tx=>{
       await profileTx(tx,job);
       const provider=isHistorical?"frost":"met";
       await tx`insert into public.raw_records(user_id,source_provider,external_id,data,observed_at) values(${job.userId},${provider},${isHistorical?`observed:${location.id}:${locations.date}:${location.kind}`:`forecast:${location.id}`},${tx.json(raw as never)},${point.observedAt}) on conflict(user_id,source_provider,external_id) do update set data=excluded.data,observed_at=excluded.observed_at,updated_at=now()`;
       const [old]=await tx`select id from public.weather_snapshots where user_id=${job.userId} and date=${locations.date} and place_version_id=${location.id} and input_version=${hash}`;
-      const [snapshot]=old?[old]:await tx`insert into public.weather_snapshots(user_id,date,place_version_id,data,input_version) values(${job.userId},${locations.date},${location.id},${tx.json({...point,attribution:"Meteorologisk institutt (MET Norway), CC BY 4.0",timeWindow:{startAt:location.startAt,endAt:location.endAt},windowSource:location.windowSource,sleepWindow:location.sleepWindow} as never)},${hash}) returning id`;
+      const [snapshot]=old?[old]:await tx`insert into public.weather_snapshots(user_id,date,place_version_id,data,input_version) values(${job.userId},${locations.date},${location.id},${tx.json({...point,...(dailySummary?{dailySummary}:{}),attribution:"Meteorologisk institutt (MET Norway), CC BY 4.0",timeWindow:{startAt:location.startAt,endAt:location.endAt},windowSource:location.windowSource,sleepWindow:location.sleepWindow} as never)},${hash}) returning id`;
       if(!old)await invalidateAndScheduleInsightsTx(tx,job.userId,locations.date);
       for(const entryId of location.entryIds)await tx`insert into public.weather_links(user_id,entry_id,weather_snapshot_id) select ${job.userId},${entryId},${snapshot.id} where not exists(select 1 from public.weather_links where user_id=${job.userId} and entry_id=${entryId} and weather_snapshot_id=${snapshot.id})`;
     });

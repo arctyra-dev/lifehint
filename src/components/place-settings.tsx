@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type ComponentProps, type FormEvent } from "react";
 import { MapPin, Pencil, Plus } from "lucide-react";
 import { toast } from "sonner";
 import { ZodError } from "zod";
@@ -8,88 +8,110 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Field, FieldGroup, FieldLabel, FieldDescription } from "@/components/ui/field";
 import { Switch } from "@/components/ui/switch";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Command, CommandInput, CommandList, CommandGroup, CommandItem } from "@/components/ui/command";
 import { Badge } from "@/components/ui/badge";
-import { EmptyState, ErrorState, Loading, Panel, timeLabel } from "@/components/common";
+import { EmptyState, ErrorState, Loading, Panel } from "@/components/common";
+import { useSession } from "@/components/providers";
 import { useResource } from "@/hooks/use-resource";
 import { api } from "@/lib/api-client";
-import { getStayTimeOptions, resolveStayTime } from "@/lib/stay-time";
-import { placeInputSchema, type Place, type Stay } from "@/contracts";
+import { placeInputSchema, type Place, type PlaceSearchResult } from "@/contracts";
 
-function PlaceEditor({ place, onSaved }: { place?: Place; onSaved: () => void }) {
-  const [name, setName] = useState(place?.name ?? ""); const [latitude, setLatitude] = useState(place?.latitude?.toString() ?? ""); const [longitude, setLongitude] = useState(place?.longitude?.toString() ?? ""); const [zone, setZone] = useState(place?.timeZone ?? "Europe/Oslo"); const [favorite, setFavorite] = useState(place?.favorite ?? true); const [pending, setPending] = useState(false); const [error, setError] = useState(""); const [open, setOpen] = useState(false);
-  async function save(e: FormEvent) { e.preventDefault(); setPending(true); setError(""); try { const input = placeInputSchema.parse({ name, latitude: latitude.trim() ? Number(latitude) : null, longitude: longitude.trim() ? Number(longitude) : null, timeZone: zone, favorite }); await api<Place>(place ? `places/${place.id}` : "places", { method: place ? "PATCH" : "POST", body: JSON.stringify(input) }); toast.success("Stedet er lagret."); onSaved(); setOpen(false); } catch (e) { setError(e instanceof ZodError ? "Kontroller stedets navn og koordinater. Breddegrad må være mellom −90 og 90, og lengdegrad mellom −180 og 180." : e instanceof Error ? e.message : "Stedet ble ikke lagret. Prøv igjen."); } finally { setPending(false); } }
-  return <Dialog open={open} onOpenChange={setOpen}><DialogTrigger asChild><Button variant="outline" size="sm">{place ? <Pencil data-icon="inline-start"/> : <Plus data-icon="inline-start"/>}{place ? "Rediger" : "Legg til sted"}</Button></DialogTrigger><DialogContent><DialogHeader><DialogTitle>{place ? "Rediger sted" : "Nytt sted"}</DialogTitle></DialogHeader><form onSubmit={save}><FieldGroup><Field><FieldLabel htmlFor={`name-${place?.id ?? "new"}`}>Navn</FieldLabel><Input id={`name-${place?.id ?? "new"}`} value={name} onChange={(e) => setName(e.target.value)} required maxLength={120}/></Field><div className="equal-columns"><Field><FieldLabel htmlFor="latitude">Breddegrad</FieldLabel><Input id="latitude" type="number" step="any" min={-90} max={90} value={latitude} onChange={(e) => setLatitude(e.target.value)}/></Field><Field><FieldLabel htmlFor="longitude">Lengdegrad</FieldLabel><Input id="longitude" type="number" step="any" min={-180} max={180} value={longitude} onChange={(e) => setLongitude(e.target.value)}/></Field></div><FieldDescription>Koordinater trengs for å hente vær for stedet. Stedsnavnet sendes ikke til værtjenesten. Du kan legge til koordinatene senere.</FieldDescription><Field><FieldLabel htmlFor="place-zone">Tidssone</FieldLabel><Input id="place-zone" value={zone} onChange={(e) => setZone(e.target.value)} required/><FieldDescription>Bruk for eksempel Europe/Oslo eller America/New_York.</FieldDescription></Field><Field orientation="horizontal"><Switch id="favorite" checked={favorite} onCheckedChange={setFavorite}/><FieldLabel htmlFor="favorite">Lagre som favoritt</FieldLabel></Field>{error && <ErrorState message={error}/>}<Button disabled={pending} type="submit">{pending ? "Lagrer …" : "Lagre sted"}</Button></FieldGroup></form></DialogContent></Dialog>;
-}
-export function PlaceSettings() {
-  const resource = useResource<{ places: Place[]; stays: Stay[] }>("places");
-  const [placeId, setPlaceId] = useState("");
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const [startOccurrence, setStartOccurrence] = useState("");
-  const [endOccurrence, setEndOccurrence] = useState("");
-  const [kind, setKind] = useState("both");
-  const [pending, setPending] = useState(false);
+function MapPreview({ latitude, longitude }: { latitude: number; longitude: number }) {
+  const [image, setImage] = useState("");
   const [error, setError] = useState("");
-  const selectedPlace = resource.data?.places.find((place) => place.id === placeId);
-  const startOptions = useMemo(() => selectedPlace ? getStayTimeOptions(start, selectedPlace.timeZone) : [], [start, selectedPlace]);
-  const endOptions = useMemo(() => selectedPlace ? getStayTimeOptions(end, selectedPlace.timeZone) : [], [end, selectedPlace]);
-  async function stay(e: FormEvent) {
-    e.preventDefault();
-    setPending(true);
-    setError("");
-    try {
-      if (!selectedPlace) throw new Error("Velg stedet for oppholdet.");
-      const startAt = resolveStayTime(start, selectedPlace.timeZone, startOccurrence);
-      const endAt = end ? resolveStayTime(end, selectedPlace.timeZone, endOccurrence) : null;
-      if (endAt && Date.parse(endAt) <= Date.parse(startAt)) throw new Error("Slutten må være etter starten. Kontroller dato, tid og eventuelt første eller andre gang ved overgang til vintertid.");
-      await api("stays", { method: "POST", body: JSON.stringify({ placeId, startAt, endAt, kind, confirmed: true }) });
-      toast.success("Oppholdet er lagret.");
-      resource.reload();
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Oppholdet ble ikke lagret. Kontroller perioden og prøv igjen.");
-    } finally {
-      setPending(false);
-    }
+  useEffect(() => {
+    const controller = new AbortController(); let objectUrl = "";
+    fetch("/api/places/preview", { method: "POST", body: JSON.stringify({ latitude, longitude }), headers: { "Content-Type": "application/json" }, cache: "no-store", signal: controller.signal }).then(async (response) => {
+      if (!response.ok || !response.headers.get("Content-Type")?.startsWith("image/png")) throw new Error("Kartet er utilgjengelig. Stedet kan fortsatt lagres.");
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      objectUrl = URL.createObjectURL(blob); setImage(objectUrl);
+    }).catch((reason: unknown) => { if (!controller.signal.aborted) setError(reason instanceof Error ? reason.message : "Kartet er utilgjengelig."); });
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [latitude, longitude]);
+  return error ? <p className="subtle" role="status">{error}</p> : image ? (
+    // This in-memory authenticated blob must bypass next/image and its shared cache.
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={image} alt="Kart med markering av valgt sted" width={600} height={260} className="h-auto w-full rounded-md"/>
+  ) : <p className="subtle" role="status">Henter kart …</p>;
+}
+
+export function PlaceEditor({ place, onSaved, open: controlledOpen, onOpenChange, hideTrigger = false, onCloseAutoFocus }: { place?: Place; onSaved: (saved: Place) => void; open?: boolean; onOpenChange?: (open: boolean) => void; hideTrigger?: boolean; onCloseAutoFocus?: ComponentProps<typeof DialogContent>["onCloseAutoFocus"] }) {
+  const id = useId(); const { refresh } = useSession();
+  const [internalOpen, setOpen] = useState(false);
+  const [previousControlledOpen, setPreviousControlledOpen] = useState(controlledOpen);
+  const open = controlledOpen ?? internalOpen;
+  const [name, setName] = useState(place?.name ?? "");
+  const [favorite, setFavorite] = useState(place?.favorite ?? true);
+  const [isDefault, setIsDefault] = useState(place?.isDefault ?? false);
+  const [query, setQuery] = useState("");
+  const [selection, setSelection] = useState<PlaceSearchResult | null>(null);
+  const [searchState, setSearchState] = useState<{ query: string; results: PlaceSearchResult[]; error?: string }>({ query: "", results: [] });
+  const [pending, setPending] = useState(false); const [error, setError] = useState("");
+  function resetDraft() { setName(place?.name ?? ""); setFavorite(place?.favorite ?? true); setIsDefault(place?.isDefault ?? false); setQuery(""); setSelection(null); setSearchState({ query: "", results: [] }); setError(""); }
+  if (controlledOpen !== previousControlledOpen) { setPreviousControlledOpen(controlledOpen); if (controlledOpen) resetDraft(); }
+  const trimmedQuery = query.trim();
+  useEffect(() => {
+    if (!open || trimmedQuery.length < 3 || selection) return;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => {
+      api<{ results: PlaceSearchResult[] }>("places/search", { method: "POST", body: JSON.stringify({ query: trimmedQuery }), signal: controller.signal }).then(
+        (data) => { if (!controller.signal.aborted) setSearchState({ query: trimmedQuery, results: data.results.slice(0, 5) }); },
+        (reason: unknown) => { if (!controller.signal.aborted) setSearchState({ query: trimmedQuery, results: [], error: reason instanceof Error ? reason.message : "Stedssøket er utilgjengelig. Prøv igjen." }); },
+      );
+    }, 300);
+    return () => { clearTimeout(timeout); controller.abort(); };
+  }, [open, trimmedQuery, selection]);
+  function changeOpen(value: boolean) {
+    if (pending) return;
+    if (value) resetDraft();
+    setOpen(value);
+    onOpenChange?.(value);
   }
-  async function archive(place: Place) {
+  async function save(event: FormEvent) {
+    event.preventDefault(); event.stopPropagation(); setPending(true); setError("");
     try {
-      await api(`places/${place.id}`, { method: "PATCH", body: JSON.stringify({ archived: !place.archived }) });
-      resource.reload();
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Stedet ble ikke endret. Prøv igjen.");
-    }
+      if (!place && !selection) throw new Error("Søk etter et sted og velg et treff først.");
+      if (query && !selection) throw new Error("Velg et søketreff, eller tøm søket for å beholde stedet.");
+      const input = placeInputSchema.parse({ name: name.trim(), latitude: selection?.latitude ?? place?.latitude ?? null, longitude: selection?.longitude ?? place?.longitude ?? null, favorite, isDefault, geocoding: selection ? { provider: selection.provider, featureId: selection.featureId, address: selection.address } : place?.geocoding });
+      const saved = await api<Place>(place ? `places/${place.id}` : "places", { method: place ? "PATCH" : "POST", body: JSON.stringify(input) });
+      toast.success("Stedet er lagret."); onSaved(saved); refresh(); setOpen(false); onOpenChange?.(false);
+    } catch (reason) { setError(reason instanceof ZodError ? "Gi stedet et navn på høyst 120 tegn." : reason instanceof Error ? reason.message : "Stedet ble ikke lagret. Prøv igjen."); }
+    finally { setPending(false); }
   }
-  return <Panel title="Steder og opphold" description="Lagre faste steder og steder du besøker én gang. Legg til et opphold for å knytte vær til hvor du var.">
-    <div className="stack">
-      {resource.loading && <Loading/>}
-      {resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}
-      {resource.data?.places.length ? resource.data.places.map((place) => <div className="data-row" key={place.id}>
-        <div><div className="wrap"><MapPin className="size-4"/><strong>{place.name}</strong>{place.archived && <Badge variant="outline">Arkivert</Badge>}</div><p className="subtle">{place.favorite ? "Favoritt" : "Engangssted"} · versjon {place.version} · {place.timeZone}</p></div>
-        <div className="wrap"><PlaceEditor place={place} onSaved={resource.reload}/><Button size="sm" variant="ghost" onClick={() => void archive(place)}>{place.archived ? "Gjenopprett" : "Arkiver"}</Button></div>
-      </div>) : resource.data && <EmptyState title="Hvor pleier du å være?">Legg til et sted, så kan du velge det når du registrerer en dag eller natt.</EmptyState>}
-      <div><PlaceEditor onSaved={resource.reload}/></div>
-      {!!resource.data?.places.some((place) => !place.archived) && <form onSubmit={stay}><FieldGroup>
-        <h3 className="section-label">Registrer opphold</h3>
-        <Field><FieldLabel>Sted</FieldLabel><Select value={placeId} onValueChange={(value) => { setPlaceId(value); setStartOccurrence(""); setEndOccurrence(""); setError(""); }}><SelectTrigger aria-label="Sted for opphold"><SelectValue placeholder="Velg sted"/></SelectTrigger><SelectContent><SelectGroup>{resource.data.places.filter((place) => !place.archived).map((place) => <SelectItem key={place.id} value={place.id}>{place.name}</SelectItem>)}</SelectGroup></SelectContent></Select>
-          <FieldDescription>{selectedPlace ? `Skriv klokkeslett slik de var på stedet (${selectedPlace.timeZone}).` : "Velg et sted først. Tidene følger stedets tidssone."}</FieldDescription>
-        </Field>
-        <div className="equal-columns">
-          <Field><FieldLabel htmlFor="stay-start">Fra (stedets tid)</FieldLabel><Input id="stay-start" type="datetime-local" required value={start} onChange={(e) => { setStart(e.target.value); setStartOccurrence(""); setError(""); }}/>
-            {startOptions.length > 1 && <><FieldDescription>Dette klokkeslettet forekommer to ganger. Velg når oppholdet startet.</FieldDescription><Select value={startOccurrence} onValueChange={(value) => { setStartOccurrence(value); setError(""); }}><SelectTrigger aria-label="Velg tidspunkt for starten"><SelectValue placeholder="Velg første eller andre gang"/></SelectTrigger><SelectContent><SelectGroup>{startOptions.map((option, index) => <SelectItem key={option.instant} value={option.instant}>{index === 0 ? "Første gang" : "Andre gang"} ({option.offset})</SelectItem>)}</SelectGroup></SelectContent></Select></>}
-          </Field>
-          <Field><FieldLabel htmlFor="stay-end">Til (valgfritt, stedets tid)</FieldLabel><Input id="stay-end" type="datetime-local" value={end} onChange={(e) => { setEnd(e.target.value); setEndOccurrence(""); setError(""); }}/>
-            {endOptions.length > 1 && <><FieldDescription>Dette klokkeslettet forekommer to ganger. Velg når oppholdet sluttet.</FieldDescription><Select value={endOccurrence} onValueChange={(value) => { setEndOccurrence(value); setError(""); }}><SelectTrigger aria-label="Velg tidspunkt for slutten"><SelectValue placeholder="Velg første eller andre gang"/></SelectTrigger><SelectContent><SelectGroup>{endOptions.map((option, index) => <SelectItem key={option.instant} value={option.instant}>{index === 0 ? "Første gang" : "Andre gang"} ({option.offset})</SelectItem>)}</SelectGroup></SelectContent></Select></>}
-          </Field>
-        </div>
-        <Field><FieldLabel>Gjelder</FieldLabel><Select value={kind} onValueChange={setKind}><SelectTrigger aria-label="Dag eller natt for oppholdet"><SelectValue/></SelectTrigger><SelectContent><SelectGroup><SelectItem value="both">Dag og natt</SelectItem><SelectItem value="day">Dagsted</SelectItem><SelectItem value="night">Sovested</SelectItem></SelectGroup></SelectContent></Select></Field>
-        <FieldDescription>Velg hvor og når du var der. La slutten stå tom så lenge oppholdet pågår.</FieldDescription>
-        {error && <ErrorState message={error}/>}
-        <Button type="submit" disabled={pending || !placeId}>{pending ? "Lagrer …" : "Bekreft opphold"}</Button>
-      </FieldGroup></form>}
-      {!!resource.data?.stays.length && <p className="subtle">Lagrede opphold vises i nettleserens tidssone ({Intl.DateTimeFormat().resolvedOptions().timeZone}).</p>}
-      {resource.data?.stays.map((stay) => <div className="data-row" key={stay.id}><div><strong>{stay.placeName ?? resource.data?.places.find((place) => place.id === stay.placeId)?.name ?? "Sted"}</strong><p className="subtle">{timeLabel(stay.startAt)} – {stay.endAt ? timeLabel(stay.endAt) : "Pågående opphold"}</p></div><Badge variant="outline">{stay.kind === "night" ? "Sovested" : stay.kind === "day" ? "Dagsted" : "Dag og natt"}</Badge></div>)}
-    </div>
-  </Panel>;
+  const current = selection ?? (place?.latitude != null && place.longitude != null ? { latitude: place.latitude, longitude: place.longitude, timeZone: place.timeZone, address: place.geocoding?.address ?? place.name } : null);
+  const results = searchState.query === trimmedQuery ? searchState.results : [];
+  const searching = trimmedQuery.length >= 3 && !selection && searchState.query !== trimmedQuery;
+  return <Dialog open={open} onOpenChange={changeOpen}>{!hideTrigger && <DialogTrigger asChild><Button type="button" variant="outline" size="sm">{place ? <Pencil data-icon="inline-start"/> : <Plus data-icon="inline-start"/>}{place ? "Rediger" : "Legg til sted"}</Button></DialogTrigger>}<DialogContent className="max-h-[90dvh] overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}><DialogHeader><DialogTitle>{place ? "Rediger sted" : "Nytt sted"}</DialogTitle><DialogDescription>Søk etter en adresse eller et stedsnavn. Tidssonen finnes automatisk.</DialogDescription></DialogHeader><form onSubmit={save}><fieldset disabled={pending} className="min-w-0"><FieldGroup>
+    <Field><FieldLabel>Søk etter sted</FieldLabel><Command label="Søk etter sted" shouldFilter={false} className="border"><CommandInput autoComplete="off" value={query} onValueChange={(value) => { setQuery(value); setSelection(null); setError(""); }} placeholder="Adresse eller stedsnavn"/><CommandList label="Stedstreff">{!!results.length && !selection && <CommandGroup>{results.map((result) => <CommandItem key={result.featureId} value={result.featureId} onSelect={() => { setSelection(result); if (!name.trim()) setName(result.address.split(",")[0].slice(0, 120)); }}><MapPin/>{result.address}</CommandItem>)}</CommandGroup>}</CommandList></Command>
+      {!selection && trimmedQuery.length > 0 && trimmedQuery.length < 3 && <FieldDescription>Skriv minst 3 tegn.</FieldDescription>}
+      {searching && <FieldDescription role="status">Søker …</FieldDescription>}
+      {!selection && searchState.query === trimmedQuery && trimmedQuery.length >= 3 && !results.length && <FieldDescription role="status">{searchState.error ?? "Ingen treff. Prøv en mer presis adresse."}</FieldDescription>}
+      <FieldDescription>Søk via Photon. © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer" className="underline">OpenStreetMap-bidragsytere</a>.</FieldDescription>
+    </Field>
+    {current && <div className="stack"><p className="text-sm">{current.address}<span className="subtle block">Tidssone: {current.timeZone}</span></p><MapPreview key={`${current.latitude}:${current.longitude}`} latitude={current.latitude} longitude={current.longitude}/></div>}
+    <Field><FieldLabel htmlFor={`${id}-name`}>Navn</FieldLabel><Input id={`${id}-name`} value={name} onChange={(event) => setName(event.target.value)} placeholder="For eksempel Hjem" required maxLength={120}/></Field>
+    <Field orientation="horizontal"><Switch id={`${id}-favorite`} checked={favorite} onCheckedChange={setFavorite}/><FieldLabel htmlFor={`${id}-favorite`}>Lagre som favoritt</FieldLabel></Field>
+    <Field orientation="horizontal"><Switch id={`${id}-default`} disabled={place?.archived} checked={isDefault} onCheckedChange={setIsDefault}/><FieldLabel htmlFor={`${id}-default`}>Bruk som standardsted</FieldLabel></Field>
+    {error && <ErrorState message={error}/>}<Button disabled={pending || (!place && !selection) || (!!query && !selection)} type="submit">{pending ? "Lagrer …" : "Lagre sted"}</Button>
+  </FieldGroup></fieldset></form></DialogContent></Dialog>;
+}
+
+export function PlaceSettings() {
+  const resource = useResource<{ places: Place[] }>("places"); const { refresh } = useSession(); const [pending, setPending] = useState<string | null>(null);
+  async function update(place: Place, patch: { archived?: boolean; isDefault?: boolean }) {
+    setPending(place.id);
+    try { await api(`places/${place.id}`, { method: "PATCH", body: JSON.stringify(patch) }); resource.reload(); refresh(); }
+    catch (reason) { toast.error(reason instanceof Error ? reason.message : "Stedet ble ikke endret. Prøv igjen."); }
+    finally { setPending(null); }
+  }
+  return <Panel title="Steder" description="Lagre favoritter og velg stedet som foreslås når du registrerer."><div className="stack">
+    {resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}
+    {resource.data?.places.length ? resource.data.places.map((place) => <div className="data-row flex-wrap gap-3" key={place.id}>
+      <div><div className="wrap"><MapPin className="size-4"/><strong>{place.name}</strong>{place.archived && <Badge variant="outline">Arkivert</Badge>}{place.isDefault && <Badge variant="secondary">Standardsted</Badge>}</div><p className="subtle">{place.favorite ? "Favoritt" : "Engangssted"} · {place.timeZone}</p></div>
+      <div className="wrap">{!place.archived && <Field orientation="horizontal"><Switch id={`default-${place.id}`} aria-label={`Bruk ${place.name} som standardsted`} disabled={pending !== null} checked={place.isDefault ?? false} onCheckedChange={(isDefault) => void update(place, { isDefault })}/><FieldLabel htmlFor={`default-${place.id}`}>Bruk som standardsted</FieldLabel></Field>}<PlaceEditor place={place} onSaved={resource.reload}/><Button type="button" disabled={pending !== null} size="sm" variant="ghost" onClick={() => void update(place, { archived: !place.archived })}>{place.archived ? "Gjenopprett" : "Arkiver"}</Button></div>
+    </div>) : resource.data && <EmptyState title="Hvor pleier du å være?">Legg til et sted, så kan du velge det når du registrerer en dag eller natt.</EmptyState>}
+    <div><PlaceEditor onSaved={resource.reload}/></div>
+  </div></Panel>;
 }

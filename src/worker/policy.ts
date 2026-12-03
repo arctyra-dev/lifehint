@@ -48,6 +48,11 @@ export function localDayWindow(date:string,timeZone:string):{startAt:string;endA
   return {startAt:localClockTimestamp(date,timeZone,0),endAt:localClockTimestamp(dateOffset(date,1),timeZone,0)};
 }
 export function garminWindow(today: string, hasSynced: boolean) { return {from:dateOffset(today,hasSynced?-6:-89),through:validDate(today)}; }
+/** Eight stable UTC slots while the worker runs; overdue slots are not replayed. */
+export function garminScheduleSlot(now:Date):string {
+  const hour=Math.floor(now.getUTCHours()/3)*3;
+  return `${now.toISOString().slice(0,10)}:${String(hour).padStart(2,"0")}`;
+}
 export function isCancelled(error: unknown): boolean { return !!error && typeof error === "object" && "code" in error && error.code === "JOB_CANCELLED"; }
 export function retryDelay(error: unknown, attempts: number): number | undefined {
   if (attempts >= 5 || isCancelled(error)) return undefined;

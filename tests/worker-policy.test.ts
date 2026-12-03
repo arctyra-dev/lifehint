@@ -1,6 +1,6 @@
 import { describe, expect, it,vi } from "vitest";
 import { garminCursor } from "../src/worker/garmin-chain";
-import { captureItems, garminWindow, retryDelay, usageCost, callBudget, localDayWindow } from "../src/worker/policy";
+import { captureItems, garminWindow, garminScheduleSlot, retryDelay, usageCost, callBudget, localDayWindow } from "../src/worker/policy";
 import type { ValidatedCaptureItem } from "../src/integrations/openai";
 import { ProviderError } from "../src/integrations/types";
 
@@ -21,6 +21,18 @@ describe("worker safety policies", () => {
   it("limits initial history to 90 days and recurring refresh to seven", () => {
     expect(garminWindow("2026-10-23",false)).toEqual({from:"2026-07-26",through:"2026-10-23"});
     expect(garminWindow("2026-10-23",true)).toEqual({from:"2026-10-17",through:"2026-10-23"});
+  });
+  it("gives Garmin eight stable three-hour UTC slots per day", () => {
+    const slots=Array.from({length:24},(_,hour)=>garminScheduleSlot(new Date(`2026-10-24T${String(hour).padStart(2,"0")}:59:59Z`)));
+    expect([...new Set(slots)]).toEqual(["2026-10-24:00","2026-10-24:03","2026-10-24:06","2026-10-24:09","2026-10-24:12","2026-10-24:15","2026-10-24:18","2026-10-24:21"]);
+    expect(garminScheduleSlot(new Date("2026-10-24T02:59:59.999Z"))).toBe("2026-10-24:00");
+    expect(garminScheduleSlot(new Date("2026-10-24T03:00:00Z"))).toBe("2026-10-24:03");
+    expect(garminScheduleSlot(new Date("2026-10-25T00:00:00Z"))).toBe("2026-10-25:00");
+  });
+  it("does not duplicate Garmin slots during a repeated local clock hour and includes yesterday after midnight", () => {
+    // Europe/Oslo clocks repeat 02:00; cadence remains tied to elapsed UTC hours.
+    expect(garminScheduleSlot(new Date("2026-10-25T02:30:00+02:00"))).toBe(garminScheduleSlot(new Date("2026-10-25T02:30:00+01:00")));
+    expect(garminWindow("2026-10-25",true)).toEqual({from:"2026-10-19",through:"2026-10-25"});
   });
   it("resumes an original bounded Garmin chain after midnight without moving its anchor",()=>{
     const chain={anchorDate:"2026-10-23",from:"2026-07-26",through:"2026-10-23"};

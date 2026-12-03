@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync,existsSync,unlinkSync } from 'node:fs';
 import { createServer,type RequestListener } from 'node:http';
-import type { Socket } from 'node:net';
+import { createServer as createNetServer,type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -62,6 +62,169 @@ function ownedCreate(){
 }
 
 describe('isolated Docker transport',()=>{
+  it('delivers a large upgrade response to a slow client before closing',async()=>{
+    const path=process.platform==='win32'?`\\\\.\\pipe\\lifehint-transport-test-${randomUUID()}`:join(tmpdir(),`lh-test-${randomUUID()}.sock`);
+    const engine=createNetServer(socket=>{
+      socket.once('data',()=>{
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+        socket.end(Buffer.alloc(4*1024*1024,0x61));
+      });
+    });
+    await new Promise<void>((resolve,reject)=>{engine.once('error',reject);engine.listen(path,resolve);});
+    try{
+      expect(await runClient(path,`
+await new Promise((resolve,reject)=>{
+  const client=net.createConnection(socketPath);let data=Buffer.alloc(0);
+  client.on('error',reject);client.on('connect',()=>{
+    client.write('POST /v1.51/exec/synthetic/start HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\n\\r\\n');
+    client.pause();setTimeout(()=>client.resume(),300);
+  });
+  client.on('data',chunk=>{data=Buffer.concat([data,chunk]);});
+  client.on('close',()=>{
+    const boundary=data.indexOf('\\r\\n\\r\\n');assert.ok(boundary>=0);
+    assert.equal(data.length-boundary-4,4*1024*1024);resolve();
+  });
+});process.stdout.write('complete');
+`)).toBe('complete');
+    }finally{
+      await new Promise<void>(resolve=>engine.close(()=>resolve()));
+      if(process.platform!=='win32'&&existsSync(path))unlinkSync(path);
+    }
+  });
+  it('finishes a delayed body before tunneling when the upstream upgrades early',async()=>{
+    const path=process.platform==='win32'?`\\\\.\\pipe\\lifehint-transport-test-${randomUUID()}`:join(tmpdir(),`lh-test-${randomUUID()}.sock`);
+    const received:Buffer[]=[];
+    const engine=createNetServer(socket=>{
+      let headers=Buffer.alloc(0),upgraded=false;
+      socket.on('data',(chunk:Buffer)=>{
+        if(upgraded){received.push(chunk);return;}
+        headers=Buffer.concat([headers,chunk]);const boundary=headers.indexOf('\r\n\r\n');
+        if(boundary<0)return;
+        upgraded=true;received.push(headers.subarray(boundary+4));
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+      });
+    });
+    await new Promise<void>((resolve,reject)=>{engine.once('error',reject);engine.listen(path,resolve);});
+    try{
+      expect(await runClient(path,`
+await new Promise((resolve,reject)=>{
+  const client=net.createConnection(socketPath);let accepted=false;
+  client.on('error',reject);
+  client.on('connect',()=>{
+    client.write('POST /v1.51/exec/synthetic/start HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\nContent-Length: 11\\r\\n\\r\\ndel');
+    setTimeout(()=>client.write('ayed-bodyHEAD'),100);
+  });
+  client.once('data',()=>{accepted=true;setTimeout(()=>client.end('TAIL'),180);});
+  client.on('close',()=>{assert.ok(accepted);resolve();});
+});process.stdout.write('closed');
+`)).toBe('closed');
+      expect(Buffer.concat(received).toString()).toBe('delayed-bodyHEADTAIL');
+    }finally{
+      await new Promise<void>(resolve=>engine.close(()=>resolve()));
+      if(process.platform!=='win32'&&existsSync(path))unlinkSync(path);
+    }
+  });
+  it('rejects upgraded container creation and chunked upgrades without forwarding',async()=>{
+    let forwarded=0;
+    const engine=await fakeEngine((_req,res)=>{forwarded++;res.end();});
+    engine.server.on('upgrade',(_req,socket)=>{forwarded++;socket.destroy();});
+    try{
+      expect(await runClient(engine.socket,`
+for(const request of [
+  'POST /v1.51/containers/create?name=supabase_db_lifehint-local HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\nContent-Length: 2\\r\\n\\r\\n{}',
+  'POST /v1.51/exec/synthetic/start HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\nTransfer-Encoding: chunked\\r\\n\\r\\n2\\r\\n{}\\r\\n0\\r\\n\\r\\n'
+]){
+  const response=await new Promise((resolve,reject)=>{
+    const client=net.createConnection(socketPath);let data='';
+    client.on('error',reject);client.on('connect',()=>client.write(request));
+    client.on('data',chunk=>data+=chunk);client.on('end',()=>resolve(data));
+  });assert.match(response,/^HTTP\\/1\\.1 (403|400) /);
+}process.stdout.write('rejected');
+`)).toBe('rejected');
+      expect(forwarded).toBe(0);
+    }finally{await engine.close();}
+  });
+
+  it('does not forward an encoded create path or pipeline following a non-101 response',async()=>{
+    const requests:string[]=[];
+    const engine=await fakeEngine((req,res)=>{requests.push(req.url??'');res.end('not upgraded');});
+    engine.server.on('upgrade',(req,socket,head)=>{
+      requests.push(req.url??'');
+      const inspect=(data:Buffer)=>{if(data.includes(Buffer.from('POST /v1.51/containers/create')))requests.push('pipelined create');};
+      inspect(head);socket.on('data',inspect);
+      socket.write('HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n');
+      setTimeout(()=>socket.destroy(),100);
+    });
+    try{
+      expect(await runClient(engine.socket,`
+for(const path of ['/v1.51/containers/%63reate?name=supabase_db_lifehint-local','/_ping','/v1.51/exec/synthetic/start']){
+  const data=await new Promise((resolve,reject)=>{
+    const client=net.createConnection(socketPath);
+    let response='';
+    client.on('error',reject);client.on('connect',()=>client.write('GET '+path+' HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\n\\r\\nPOST /v1.51/containers/create HTTP/1.1\\r\\nHost: x\\r\\nContent-Length: 2\\r\\n\\r\\n{}'));
+    client.on('data',chunk=>response+=chunk);client.on('close',()=>resolve(response));
+  });
+  if(path.endsWith('/start'))assert.equal(data,'HTTP/1.1 502 Bad Gateway\\r\\nConnection: close\\r\\nContent-Length: 0\\r\\n\\r\\n');
+}
+const status=await new Promise((resolve,reject)=>{
+  const req=http.request({socketPath,method:'POST',path:'/v1.51/containers/%63reate'},res=>{res.resume();res.on('end',()=>resolve(res.statusCode));});
+  req.on('error',reject);req.end('{}');
+});assert.equal(status,400);process.stdout.write('closed');
+`)).toBe('closed');
+      expect(requests).toEqual(['/v1.51/exec/synthetic/start']);
+    }finally{await engine.close();}
+  });
+
+  it('forwards bodyless and delayed upgrade bodies before later bytes',async()=>{
+    const received:Buffer[][]=[];
+    const engine=await fakeEngine((_req,res)=>{res.end();});
+    engine.server.on('upgrade',(req,socket,head)=>{
+      const parts:Buffer[]=[];received.push(parts);
+      req.on('data',(chunk:Buffer)=>parts.push(chunk));
+      req.on('end',()=>{
+        if(head.length)parts.push(head);
+        socket.on('data',(chunk:Buffer)=>{
+          parts.push(chunk);
+          if(Buffer.concat(parts).includes(Buffer.from('TAIL')))socket.end();
+        });
+        socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n');
+      });
+    });
+    try{
+      expect(await runClient(engine.socket,`
+for(const body of ['', 'delayed-body']){
+  await new Promise((resolve,reject)=>{
+    const client=net.createConnection(socketPath);
+    client.on('error',reject);
+    client.on('connect',()=>{
+      client.write('POST /v1.51/exec/synthetic/start HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\n'+(body?'Content-Length: '+body.length+'\\r\\n':'')+'\\r\\n'+body.slice(0,3));
+      if(body)setTimeout(()=>client.write(body.slice(3)),30);
+    });
+    client.once('data',()=>client.write('TAIL'));
+    client.on('end',resolve);
+  });
+
+}process.stdout.write('forwarded');
+`)).toBe('forwarded');
+      expect(received.map(parts=>Buffer.concat(parts).toString())).toEqual(['TAIL','delayed-bodyTAIL']);
+    }finally{await engine.close();}
+  });
+
+  it('closes the client when the upgrade upstream closes',async()=>{
+    const engine=await fakeEngine((_req,res)=>{res.end();});
+    engine.server.on('upgrade',(_req,socket)=>socket.destroy());
+    try{
+      expect(await runClient(engine.socket,`
+await new Promise((resolve,reject)=>{
+  const client=net.createConnection(socketPath);
+  client.on('error',reject);
+  client.on('connect',()=>client.write('POST /v1.51/exec/synthetic/start HTTP/1.1\\r\\nHost: x\\r\\nConnection: Upgrade\\r\\nUpgrade: tcp\\r\\nContent-Length: 0\\r\\n\\r\\n'));
+  client.on('close',resolve);
+});process.stdout.write('closed');
+`)).toBe('closed');
+    }finally{await engine.close();}
+  });
+
   it('rewrites chunked owned create requests and preserves private configuration in memory',async()=>{
     const received:{body:ReturnType<typeof ownedCreate>;transferEncoding:string|undefined;length:string|undefined}[]=[];
     const engine=await fakeEngine((req,res)=>{
@@ -183,13 +346,16 @@ http.get({socketPath,path:'/v1.51/events'},res=>{
       let replied=false,completed=false;
       function accept(chunk:Buffer){
         received.push(chunk);const size=Buffer.concat(received).length;
-        if(!replied&&size>=body.length+clientHead.length){
+        if(!replied&&size>=body.length){
           replied=true;
           socket.write(Buffer.concat([Buffer.from('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: tcp\r\n\r\n'),serverHead]));
         }
         if(!completed&&size>=body.length+clientHead.length+clientTail.length){completed=true;socket.write(serverTail);}
       }
-      socket.on('data',accept);if(head.length)accept(head);
+      // The HTTP parser delivers the Content-Length body on req, while head
+      // contains only bytes after that body. Preserve that order in the fixture.
+      req.on('data',accept);
+      req.on('end',()=>{if(head.length)accept(head);socket.on('data',accept);});
     });
     try{
       expect(await runClient(engine.socket,`

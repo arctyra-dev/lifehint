@@ -1,0 +1,92 @@
+/* One Radix content tree keeps forms and focus intact across this breakpoint. */
+.drawerHandle {
+  display: none;
+}
+
+@media (width < 640px) {
+  .content[data-slot="dialog-content"] {
+    inset: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - max(1rem, env(safe-area-inset-top)));
+    min-width: 0;
+    translate: none;
+    transform: none;
+    border-radius: 1.25rem 1.25rem 0 0;
+    border-bottom: 0;
+    padding: 2.5rem max(1rem, env(safe-area-inset-right)) max(1.25rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+    scroll-padding-block: 2.5rem;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .content[data-slot="dialog-content"][data-state="open"] {
+    animation: drawer-enter 200ms var(--ease-out);
+  }
+
+  .content[data-slot="dialog-content"][data-state="closed"] {
+    animation: drawer-exit 200ms var(--ease-out);
+  }
+
+  .content[data-slot="dialog-content"] > [data-slot="dialog-close"] {
+    top: 0.25rem;
+    right: max(0.25rem, env(safe-area-inset-right));
+    display: grid;
+    width: 2.75rem;
+    height: 2.75rem;
+    place-items: center;
+  }
+
+  .content[data-slot="dialog-content"] > [data-slot="dialog-header"] {
+    padding-inline: 1.5rem;
+  }
+
+  .drawerHandle {
+    position: absolute;
+    top: 0.75rem;
+    left: 50%;
+    display: block;
+    width: 2.5rem;
+    height: 0.25rem;
+    translate: -50% 0;
+    border-radius: 999px;
+    background: var(--muted-foreground);
+    opacity: 0.4;
+    pointer-events: none;
+  }
+
+  :global([data-keyboard="true"]) .content[data-slot="dialog-content"][data-state] {
+    animation: none !important;
+  }
+}
+
+@keyframes drawer-enter {
+  from { opacity: 0; transform: translateY(100%); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes drawer-exit {
+  from { opacity: 1; transform: translateY(0); }
+  to { opacity: 0; transform: translateY(100%); }
+}
+
+@keyframes drawer-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes drawer-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@media (width < 640px) and (prefers-reduced-motion: reduce) {
+  .content[data-slot="dialog-content"][data-state="open"] {
+    animation: drawer-fade-in 150ms var(--ease-out) !important;
+  }
+
+  .content[data-slot="dialog-content"][data-state="closed"] {
+    animation: drawer-fade-out 150ms var(--ease-out) !important;
+  }
+}

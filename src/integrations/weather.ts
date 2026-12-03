@@ -8,7 +8,7 @@ export interface Coordinates { latitude: number; longitude: number }
 export interface WeatherSnapshot extends WeatherView { observedAt: string; stationId?: string; units: { temperature: "degC"; cloudCover: "%"; precipitation: "mm"; windSpeed: "m/s"; airPressure: "hPa" } }
 export interface ForecastResult { snapshots: WeatherSnapshot[]; coordinateKey: string; expires: string | null; lastModified: string | null; fetchedAt: string; attribution: string; raw: unknown; warnings: string[] }
 export interface ForecastOptions extends ProviderOptions { cached?: ForecastResult; timeZone?: string }
-export interface HistoricalWindow { startAt: string; endAt: string; timeZone?: string }
+export interface HistoricalWindow { startAt: string; endAt: string; timeZone?: string; includePrecipitationEnd?: boolean }
 export interface WeatherStation { id: string; name: string; coordinates: number[] | null }
 export interface HistoricalWeatherResult { snapshots: WeatherSnapshot[]; stations: WeatherStation[]; availability: unknown[]; raw: unknown; attribution: string; warnings: string[] }
 const units = { temperature: "degC", cloudCover: "%", precipitation: "mm", windSpeed: "m/s", airPressure: "hPa" } as const;
@@ -90,7 +90,9 @@ export async function fetchHistoricalWeather(coords: Coordinates, window: Histor
   const snapshots: WeatherSnapshot[] = [];
   for (const row of raw) {
     const at = z.iso.datetime({ offset: true }).parse(row.referenceTime);
-    if (Date.parse(at) < start || Date.parse(at) >= end) continue;
+    // A Frost hour ending at the window end belongs to the daily rain total.
+    // Legacy callers retain their original half-open point selection.
+    if (Date.parse(at) < start || Date.parse(at) > end || (!window.includePrecipitationEnd && Date.parse(at) === end)) continue;
     const observations = z.array(looseRecord).parse(row.observations);
     const value = (id: string, expectedUnit: string) => {
       const point = observations.find((observation) => observation.elementId === id && observation.unit === expectedUnit && (observation.qualityCode === undefined || (typeof observation.qualityCode === "number" && observation.qualityCode >= 0 && observation.qualityCode <= 4)));

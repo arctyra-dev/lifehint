@@ -12,7 +12,7 @@ export async function createAuthClient() {
   if (!url || !key) throw new HttpError(503,"AUTH_UNAVAILABLE","Lokal innlogging er ikke startet.");
   return createServerClient(url,key,{cookies:{getAll:()=>jar.getAll(),setAll:values=>{ for(const {name,value,options} of values) jar.set(name,value,{...options,httpOnly:true,sameSite:"lax",secure:true}); }}});
 }
-export function profileView(row: Record<string, unknown>, mfaEnabled = false): UserProfile { return {userId:String(row.user_id),displayName:String(row.display_name),timeZone:String(row.time_zone),isDemo:Boolean(row.is_demo),mfaEnabled,aiConsent:Boolean(row.ai_consent),autoLog:Boolean(row.auto_log)}; }
+export function profileView(row: Record<string, unknown>, mfaEnabled = false): UserProfile { return {userId:String(row.user_id),displayName:String(row.display_name),timeZone:String(row.time_zone),isDemo:Boolean(row.is_demo),mfaEnabled,aiConsent:Boolean(row.ai_consent),autoLog:Boolean(row.auto_log),defaultPlaceId:row.default_place_id as string|null,defaultSleepingArrangement:(row.default_sleeping_arrangement??null) as UserProfile["defaultSleepingArrangement"],birthDate:row.birth_date instanceof Date?row.birth_date.toISOString().slice(0,10):typeof row.birth_date==="string"?row.birth_date.slice(0,10):null,biologicalSex:(row.biological_sex??null) as UserProfile["biologicalSex"]}; }
 export async function getUserProfile(userId:string):Promise<UserProfile|null> { const [row]=await getDb()`select * from public.profiles where user_id=${userId}`; return row?profileView(row):null; }
 export async function getAuthenticatedSession(options: {allowMfaPending?:boolean}={}) {
   const supabase=await createAuthClient();

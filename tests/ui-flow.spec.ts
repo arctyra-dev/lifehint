@@ -8,24 +8,30 @@ const profile = { userId: "11111111-1111-4111-8111-111111111111", displayName: "
 const session: SessionView = { user: { id: profile.userId, email: "synthetic@example.test" }, profile, capabilities: { openai: true, garmin: false, frost: false }, budget: { month: "2026-10", limitUsd: 10, spentUsd: 0, reservedUsd: 0 } };
 test.use({ baseURL: process.env.LIFEHINT_UI_URL ?? "http://localhost:3018", serviceWorkers: "block", launchOptions: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ? { executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH } : {} });
 
-async function fixtureApi(page: Page, savedCapture = false) {
+async function fixtureApi(page: Page, savedCapture = false, deferCapture = false) {
   let entry: DailyEntry | null = null;
   let lastInput: EntryInput | null = null;
+  const inputs:EntryInput[]=[];const priorEntries:Array<DailyEntry|null>=[];
+  let captureRequests = 0;
+  let releaseCapture: () => void = () => undefined;
+  const captureGate = deferCapture ? new Promise<void>(resolve => { releaseCapture = resolve; }) : Promise.resolve();
   await page.route("**/api/**", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
     const endpoint = url.pathname.slice(5);
     let data: unknown;
+    if (endpoint === "captures") { captureRequests += 1; await captureGate; }
     if (endpoint === "session") data = session;
     else if (endpoint === "places") data = { places: [], stays: [] };
-    else if (endpoint === "day" && request.method() === "GET") data = { date: url.searchParams.get("date"), kind: url.searchParams.get("kind"), entry, metrics: [], sleep: null, activities: [], weather: null, events: [] };
+    else if (endpoint === "day" && request.method() === "GET") data = { date: url.searchParams.get("date"), kind: url.searchParams.get("kind"), entry: entry?.kind === url.searchParams.get("kind") ? entry : null, metrics: [], sleep: null, activities: [], weather: null, events: [] };
     else if (endpoint === "day" && request.method() === "PUT") {
       const input = request.postDataJSON() as EntryInput;
-      lastInput = input;
+      lastInput = input;inputs.push(input);
       if (input.expectedRevision !== (entry?.revision ?? 0)) return route.fulfill({ status: 409, json: { error: { code: "REVISION_CONFLICT", message: "Registreringen er endret. Hent den lagrede versjonen." } } });
+      priorEntries.push(entry?structuredClone(entry):null);
       entry = { ...input, id: "22222222-2222-4222-8222-222222222222", revision: (entry?.revision ?? 0) + 1, createdAt: "2026-10-23T10:00:00Z", updatedAt: "2026-10-23T10:00:00Z", source: { provider: "demo", label: "Syntetisk test" } };
       data = entry;
-    } else if (endpoint === "day/undo") { entry = null; data = { undone: true }; }
+    } else if (endpoint === "day/undo") { const before=priorEntries.pop();entry=before?{...before,revision:(entry?.revision??0)+1}:null;data={undone:true}; }
     else if (endpoint === "profile") data = { profile, conditions: [], regimens: [], labResults: [], goals: [], preferences: [], archive: [] };
     else if (endpoint === "connections") data = { connections: [] };
     else if (endpoint === "events") data = { events: [] };
@@ -39,14 +45,14 @@ async function fixtureApi(page: Page, savedCapture = false) {
     else return route.fulfill({ status: 503, json: { error: { code: "SYNTHETIC_UNAVAILABLE", message: "Utilgjengelig i denne syntetiske testen." } } });
     await route.fulfill({ json: { data }, headers: { "Cache-Control": "no-store" } });
   });
-  return { input: () => lastInput };
+  return { input: () => lastInput,inputs:()=>inputs, captures: () => captureRequests, releaseCapture };
 }
 const evidence = path.join(process.cwd(), ".superpowers/sdd/2026-10-23-lifehint-local-first-draft/ui-evidence");
 
 test("system theme follows the device while explicit light and dark choices persist", async ({ page }) => {
   await fixtureApi(page);
   await page.emulateMedia({ colorScheme: "dark" });
-  await page.goto("/me");
+  await page.goto("/settings");
   await expect(page.getByRole("radio", { name: "System", exact: true })).toBeChecked();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.emulateMedia({ colorScheme: "light" });
@@ -64,55 +70,64 @@ test("system theme follows the device while explicit light and dark choices pers
   await expect(page.locator("html")).toHaveClass(/dark/);
 });
 
-test("manual day keeps unknown values, saves a receipt and supports undo", async ({ page }) => {
+test("manual day keeps unknown values and saves without a persistent receipt toolbar", async ({ page }) => {
   const state = await fixtureApi(page);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/register?date=2026-10-22&kind=day");
-  await expect(page.getByRole("heading", { name: "Registrer", exact: true })).toBeVisible();
-  await page.getByRole("radio", { name: "2 av 5", exact: true }).click();
-  await page.getByLabel("Dagsnotat", { exact: true }).fill("Dette er et uavhengig syntetisk testnotat.");
-  await page.getByRole("button", { name: "Legg til faktor" }).click();
+  await expect(page.getByRole("heading", { name: "Denne dagen", exact: true })).toBeVisible();
+  await page.locator("#day").getByRole("radio", { name: "2 av 5", exact: true }).click();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill("Dette er et uavhengig syntetisk testnotat.");
+  expect(state.input()?.note).toBe("");
+  await page.locator("#day").getByLabel("Kort notat",{exact:true}).blur();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await page.locator("#day").getByRole("button", { name: "Faktor", exact: true }).click();
   await page.getByLabel("Søk etter faktor").fill("Mentalt");
   await page.getByRole("button", { name: "Mentalt stress Dagen" }).click();
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
-  await expect(page.getByText("Dagen er lagret", { exact: true })).toBeVisible();
-  expect(state.input()).toMatchObject({ date: "2026-10-22", kind: "day", energy: 2, quality: null, placeId: null, factors: [{ code: "stress", value: true }], symptoms: [], expectedRevision: 0, rememberedLater: true });
+  await page.getByRole("dialog",{name:"Mulige påvirkningsfaktorer"}).getByRole("button",{name:"Lagre faktorer",exact:true}).click();
+  await expect.poll(()=>state.inputs().length).toBe(3);
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  expect(state.input()).toMatchObject({ date: "2026-10-22", kind: "day", energy: 2, quality: null, note:"Dette er et uavhengig syntetisk testnotat.",placeId: null, factors: [{ code: "stress", value: true }], symptoms: [], rememberedLater: true });
+  expect(state.inputs()[0].expectedRevision).toBe(0);
+  expect(state.inputs().map(input=>input.expectedRevision)).toEqual(state.inputs().map((_,index)=>index));
   await mkdir(evidence, { recursive: true });
   await page.evaluate(() => { (document.activeElement as HTMLElement)?.blur(); window.scrollTo(0, 0); });
   await page.screenshot({ path: path.join(evidence, "register-desktop-light.png"), fullPage: true });
   await page.screenshot({ path: path.join(evidence, "register-desktop-light-viewport.png") });
-  await page.getByRole("button", { name: "Angre siste endring" }).click();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Angre siste endring" })).toHaveCount(0);
+  await expect(page.locator("#day").getByRole("button",{name:"Mentalt stress",exact:true})).toBeVisible();
+  await expect(page.locator("#day").getByRole("radio",{name:"2 av 5",exact:true})).toBeChecked();
+  await expect(page.locator("#day").getByLabel("Kort notat",{exact:true})).toHaveValue("Dette er et uavhengig syntetisk testnotat.");
 });
 
-test("saving includes a symptom still written in the input", async ({ page }) => {
+test("a symptom badge is saved without inventing severity", async ({ page }) => {
   const state = await fixtureApi(page);
   await page.goto("/register?date=2026-10-22&kind=day");
-  await page.getByLabel("Symptomer", { exact: true }).fill("Syntetisk testsymptom");
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
-  await expect(page.getByText("Dagen er lagret", { exact: true })).toBeVisible();
+  await page.locator("#day").getByRole("button", { name: "Sykdomssymptom", exact: true }).click();
+  await page.getByLabel("Navn på symptom", { exact: true }).fill("Syntetisk testsymptom");
+  await page.getByRole("button", { name: "Legg til symptom", exact: true }).click();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   expect(state.input()?.symptoms).toEqual([expect.objectContaining({ label: "Syntetisk testsymptom", severity: null })]);
-  await expect(page.getByLabel("Symptomer", { exact: true })).toHaveValue("");
+  await expect(page.locator("#day").getByRole("button", { name: "Syntetisk testsymptom", exact: true })).toBeVisible();
 });
 
 test("mobile night and theme remain usable without overflow", async ({ page }) => {
   await fixtureApi(page);
   await page.setViewportSize({ width: 360, height: 900 });
   await page.goto("/register?date=2026-10-22&kind=night");
-  await expect(page.getByLabel("Nattnotat")).toBeVisible();
-  await page.getByRole("radio", { name: "4 av 5", exact: true }).click();
-  await page.getByRole("button", { name: "Lagre natt", exact: true }).click();
-  await expect(page.getByText("Natten er lagret", { exact: true })).toBeVisible();
+  await expect(page.locator("#night").getByLabel("Kort notat")).toBeVisible();
+  await page.locator("#night").getByRole("radio", { name: "4 av 5", exact: true }).click();
+  await expect(page.locator("#night").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await mkdir(evidence, { recursive: true });
   await page.evaluate(() => { (document.activeElement as HTMLElement)?.blur(); window.scrollTo(0, 0); });
   await page.screenshot({ path: path.join(evidence, "register-mobile-light.png"), fullPage: true });
   await page.screenshot({ path: path.join(evidence, "register-mobile-light-viewport.png") });
-  await page.getByRole("navigation", { name: "Mobilmeny" }).getByRole("link", { name: "Meg" }).click();
+  await page.goto("/settings");
   await page.getByRole("radio", { name: "Mørkt", exact: true }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
   await page.goto("/register?date=2026-10-22&kind=night");
-  await expect(page.getByLabel("Nattnotat")).toBeVisible();
+  await expect(page.locator("#night").getByLabel("Kort notat")).toBeVisible();
   await page.evaluate(() => { (document.activeElement as HTMLElement)?.blur(); window.scrollTo(0, 0); });
   await page.screenshot({ path: path.join(evidence, "register-mobile-dark.png"), fullPage: true });
   await page.screenshot({ path: path.join(evidence, "register-mobile-dark-viewport.png") });
@@ -121,12 +136,14 @@ test("mobile night and theme remain usable without overflow", async ({ page }) =
 test("typed capture leaves ambiguous facts as drafts with concrete clarification controls", async ({ page }) => {
   await fixtureApi(page);
   await page.goto("/register?date=2026-10-22&kind=day");
-  await expect(page.getByLabel("Tekst til registrering")).toBeVisible();
+  await expect(page.locator("#day").getByLabel("Beskriv dagen")).toBeVisible();
   await expect(page.getByRole("button", { name: "Start opptak", exact: true })).toHaveCount(0);
-  await page.getByLabel("Tekst til registrering").fill("Et uavhengig syntetisk notat.");
-  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
-  await expect(page.getByText("Ikke lagret ennå", { exact: true })).toBeVisible();
+  await page.locator("#day").getByLabel("Beskriv dagen").fill("Et uavhengig syntetisk notat.");
+  await page.locator("#day").getByRole("button", { name: "Tolk og registrer", exact: true }).click();
+  await expect(page.getByText("Ikke lagret", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Gjelder dato")).toHaveValue("");
+  await expect(page.getByRole("button", { name: "Lagre avklaringer" })).toHaveCount(0);
+  await page.locator("#day").getByRole("button", { name: "Utelat opplysningen", exact: true }).click();
   await expect(page.getByRole("button", { name: "Lagre avklaringer" })).toBeVisible();
   await expect(page.getByText("Foreslått verdi (JSON)")).toHaveCount(0);
 });
@@ -134,39 +151,58 @@ test("typed capture leaves ambiguous facts as drafts with concrete clarification
 test("a pristine manual form adopts a saved capture and its revision", async ({ page }) => {
   const state = await fixtureApi(page, true);
   await page.goto("/register?date=2026-10-22&kind=day");
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("");
-  await page.getByLabel("Tekst til registrering").fill("Syntetisk test som lagrer en opplysning.");
-  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Syntetisk notat lagret fra tekst.");
-  await expect(page.getByRole("radio", { name: "4 av 5", exact: true })).toBeChecked();
-  await page.getByLabel("Dagsnotat", { exact: true }).fill("Syntetisk notat lagret fra tekst. Manuell tilføyelse.");
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
-  await expect(page.getByText("Dagen er lagret", { exact: true })).toBeVisible();
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue("");
+  await page.locator("#day").getByLabel("Beskriv dagen").fill("Syntetisk test som lagrer en opplysning.");
+  await page.locator("#day").getByRole("button", { name: "Tolk og registrer", exact: true }).click();
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue("Syntetisk notat lagret fra tekst.");
+  await expect(page.locator("#day").getByRole("radio", { name: "4 av 5", exact: true })).toBeChecked();
+  await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill("Syntetisk notat lagret fra tekst. Manuell tilføyelse.");
+  await page.locator("#day").getByLabel("Kort notat",{exact:true}).blur();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   expect(state.input()).toMatchObject({ expectedRevision: 1, energy: 4, note: "Syntetisk notat lagret fra tekst. Manuell tilføyelse." });
 });
 
-test("capture updates preserve a dirty draft until an explicit comparison and refresh", async ({ page }) => {
-  const state = await fixtureApi(page, true);
+test("a delayed capture response preserves later manual edits until explicit comparison and refresh", async ({ page }) => {
+  const state = await fixtureApi(page, true, true);
   await page.goto("/register?date=2026-10-22&kind=day");
-  await page.getByLabel("Dagsnotat", { exact: true }).fill("Mitt uferdige syntetiske utkast.");
-  await page.getByRole("radio", { name: "2 av 5", exact: true }).click();
-  await page.getByLabel("Tekst til registrering").fill("En separat syntetisk opplysning.");
-  await page.getByRole("button", { name: "Tolk og registrer", exact: true }).click();
+  await page.locator("#day").getByRole("radio", { name: "2 av 5", exact: true }).click();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await page.locator("#day").getByLabel("Beskriv dagen").fill("En separat syntetisk opplysning.");
+  await page.locator("#day").getByRole("button", { name: "Tolk og registrer", exact: true }).click();
+  await expect.poll(state.captures).toBe(1);
+  await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill("Mitt uferdige syntetiske utkast.");
+  state.releaseCapture();
   await expect(page.getByRole("button", { name: "Sammenlign med lagret versjon" })).toBeVisible();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Mitt uferdige syntetiske utkast.");
-  await expect(page.getByRole("radio", { name: "2 av 5", exact: true })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Lagre dag", exact: true })).toBeDisabled();
-  expect(state.input()).toBeNull();
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue("Mitt uferdige syntetiske utkast.");
+  await expect(page.locator("#day").getByRole("radio", { name: "2 av 5", exact: true })).toBeChecked();
+  expect(state.inputs()).toHaveLength(1);
   await page.getByRole("button", { name: "Sammenlign med lagret versjon" }).click();
   await expect(page.getByRole("dialog")).toContainText("Mitt uferdige syntetiske utkast.");
   await expect(page.getByRole("dialog")).toContainText("Syntetisk notat lagret fra tekst.");
   await page.getByRole("button", { name: "Behold utkastet", exact: true }).click();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Mitt uferdige syntetiske utkast.");
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue("Mitt uferdige syntetiske utkast.");
   await page.getByRole("button", { name: "Sammenlign med lagret versjon" }).click();
   await page.getByRole("button", { name: "Last inn lagret versjon", exact: true }).click();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue("Syntetisk notat lagret fra tekst.");
-  await expect(page.getByRole("radio", { name: "4 av 5", exact: true })).toBeChecked();
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
-  await expect(page.getByText("Dagen er lagret", { exact: true })).toBeVisible();
-  expect(state.input()).toMatchObject({ expectedRevision: 1, energy: 4 });
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue("Syntetisk notat lagret fra tekst.");
+  await expect(page.locator("#day").getByRole("radio", { name: "4 av 5", exact: true })).toBeChecked();
+  expect(state.inputs()).toHaveLength(1);
+  await page.locator("#day").getByRole("radio",{name:"3 av 5",exact:true}).click();
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  expect(state.input()).toMatchObject({expectedRevision:2,energy:3,note:"Syntetisk notat lagret fra tekst."});
+});
+
+test("automatic capture requires saving overlapping manual changes first", async ({ page }) => {
+  const state = await fixtureApi(page, true);
+  await page.goto("/register?date=2026-10-22&kind=day");
+  const day = page.locator("#day");
+  await day.getByLabel("Beskriv dagen", { exact: true }).fill("Uavhengig syntetisk beskrivelse.");
+  await expect(day.getByRole("button", { name: "Tolk og registrer", exact: true })).toBeEnabled();
+  await day.getByLabel("Kort notat", { exact: true }).fill("Mitt syntetiske manuelle utkast.");
+  await expect(day.getByRole("button", { name: "Tolk og registrer", exact: true })).toBeDisabled();
+  await expect(day.getByText("Lagre endringene i skjemaet før automatisk registrering.", { exact: true })).toBeVisible();
+  expect(state.captures()).toBe(0);
+  await day.getByLabel("Kort notat",{exact:true}).blur();
+  await expect(day.getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await expect(day.getByRole("button", { name: "Tolk og registrer", exact: true })).toBeEnabled();
+  expect(state.input()).toMatchObject({ note: "Mitt syntetiske manuelle utkast." });
 });

@@ -3,6 +3,9 @@ import postgres from "postgres";
 import ExcelJS from "exceljs";
 vi.mock("server-only", () => ({}));
 import { assertPrivateImportDatabase, preparePrivateImports, persistPrivateImports } from "../scripts/import-private";
+import { saveHealthRecordTx } from "../src/server/health-records";
+import { updateHealthEventWithInsightsTx } from "../src/server/event-jobs";
+import { eventView } from "../src/server/repository";
 
 // All fixtures in this file are independent synthetic data, never private source rows.
 const wrapped = { boundary: "synthetic-boundary", warning: "synthetic-export", rows: [{ export: {
@@ -58,14 +61,84 @@ describe("private import preparation and safety", () => {
 const testUrl = process.env.LIFEHINT_TEST_DATABASE_URL;
 if (testUrl) assertPrivateImportDatabase(testUrl, "test");
 const db = testUrl ? postgres(testUrl, { prepare: false, max: 1 }) : null;
-const ownerId = crypto.randomUUID(); const otherId = crypto.randomUUID(); const episodeOwnerId = crypto.randomUUID();
+const ownerId = crypto.randomUUID(); const otherId = crypto.randomUUID(); const episodeOwnerId = crypto.randomUUID(); const replayOwnerId=crypto.randomUUID();
 beforeAll(async () => {
   if (!db) return;
-  await db`insert into auth.users(id,aud,role,email) values(${ownerId},'authenticated','authenticated',${`${ownerId}@synthetic.test`}),(${otherId},'authenticated','authenticated',${`${otherId}@synthetic.test`}),(${episodeOwnerId},'authenticated','authenticated',${`${episodeOwnerId}@synthetic.test`})`;
-  await db`insert into public.profiles(user_id,is_demo,display_name) values(${ownerId},false,'import-persistence-synthetic'),(${otherId},false,'import-persistence-synthetic'),(${episodeOwnerId},false,'import-persistence-synthetic')`;
+  await db`insert into auth.users(id,aud,role,email) values(${ownerId},'authenticated','authenticated',${`${ownerId}@synthetic.test`}),(${otherId},'authenticated','authenticated',${`${otherId}@synthetic.test`}),(${episodeOwnerId},'authenticated','authenticated',${`${episodeOwnerId}@synthetic.test`}),(${replayOwnerId},'authenticated','authenticated',${`${replayOwnerId}@synthetic.test`})`;
+  await db`insert into public.profiles(user_id,is_demo,display_name) values(${ownerId},false,'import-persistence-synthetic'),(${otherId},false,'import-persistence-synthetic'),(${episodeOwnerId},false,'import-persistence-synthetic'),(${replayOwnerId},false,'import-persistence-synthetic')`;
 });
-afterAll(async () => { if (db) { try { const jobs = await db`select message_id from private.jobs where user_id in (${ownerId},${otherId},${episodeOwnerId})`; for (const job of jobs) if (job.message_id) await db`select pgmq.delete('lifehint_jobs',${job.message_id}::bigint)`; await db`delete from auth.users where id in (${ownerId},${otherId},${episodeOwnerId})`; } finally { await db.end(); } } });
+afterAll(async () => { if (db) { try { const jobs = await db`select message_id from private.jobs where user_id in (${ownerId},${otherId},${episodeOwnerId},${replayOwnerId})`; for (const job of jobs) if (job.message_id) await db`select pgmq.delete('lifehint_jobs',${job.message_id}::bigint)`; await db`delete from auth.users where id in (${ownerId},${otherId},${episodeOwnerId},${replayOwnerId})`; } finally { await db.end(); } } });
 describe.skipIf(!db)("private import persistence on isolated test database", () => {
+  it('does not recreate retired clinical source rows or their direct raw copies',async()=>{
+    const id=crypto.randomUUID();await db!`insert into auth.users(id,email) values(${id},${id+'@synthetic.test'})`;await db!`insert into public.profiles(user_id,is_demo) values(${id},false)`;
+    try{
+      const prepared=await plan(),retired=prepared.batches[1].result.clinicalRecords.find(record=>record.kind==='archive')!;
+      await db!`insert into private.clinical_source_retirements(user_id,source_provider,external_id) values(${id},'prototype',${retired.source.externalId!})`;
+      await persistPrivateImports(db!,id,prepared);
+      expect(await db!`select id from public.clinical_records where user_id=${id} and external_id=${retired.source.externalId!}`).toHaveLength(0);
+      expect(await db!`select id from public.raw_records where user_id=${id} and source_provider='prototype' and external_id=${retired.source.externalId!}`).toHaveLength(0);
+      const [envelope]=await db!`select data from public.raw_records where user_id=${id} and data->>'kind'='prototype_export_envelope'`;
+      expect(envelope.data.payload.rows[0].export.profile).toEqual([]);
+      expect(envelope.data.payload.rows[0].export.health_details).toEqual(wrapped.rows[0].export.health_details);
+      expect((await db!`select id from public.clinical_records where user_id=${id} and kind='condition'`).length).toBeGreaterThan(0);
+    }finally{await db!`delete from auth.users where id=${id}`;}
+  });
+  it('keeps shared retired illness raw evidence and accepts a changed event source without recreating its clinical copy',async()=>{
+    const id=crypto.randomUUID();await db!`insert into auth.users(id,email) values(${id},${id+'@synthetic.test'})`;await db!`insert into public.profiles(user_id,is_demo) values(${id},false)`;
+    try{
+      const episode={id:'synthetic-retired-episode',illness_type:'Syntetisk beholdt hendelse',onset_date:'2026-02-01',notes:'Syntetisk opprinnelig'};
+      const wrap=(row:typeof episode)=>({rows:[{export:{illness_episode:[row]}}]});
+      const initial=await plan(42,wrap(episode));await persistPrivateImports(db!,id,initial);
+      const external=initial.batches[1].healthEvents[0].source.externalId!;
+      await db!`insert into private.clinical_source_retirements(user_id,source_provider,external_id) values(${id},'prototype',${external})`;
+      await db!`delete from public.clinical_records where user_id=${id} and external_id=${external}`;
+      const changed=await plan(42,wrap({...episode,notes:'Syntetisk oppdatert hendelse'}));
+      await persistPrivateImports(db!,id,changed);
+      expect(await db!`select id from public.clinical_records where user_id=${id} and external_id=${external}`).toHaveLength(0);
+      const [event]=await db!`select notes from public.health_events where user_id=${id} and source->>'externalId'=${external}`;
+      expect(event.notes).toBe('Syntetisk oppdatert hendelse');
+      const [raw]=await db!`select data from public.raw_records where user_id=${id} and external_id=${external}`;
+      expect(raw.data.payload.original.notes).toBe(event.notes);
+      const [envelope]=await db!`select data from public.raw_records where user_id=${id} and data->>'kind'='prototype_export_envelope'`;
+      expect(envelope.data.payload.rows[0].export.illness_episode[0].notes).toBe(event.notes);
+    }finally{await db!`delete from auth.users where id=${id}`;}
+  });
+  it('preserves manually edited imported events on unchanged and changed source replay',async()=>{
+    const episode={id:'synthetic-manual-event-replay',illness_type:'Syntetisk kildehendelse',onset_date:'2026-02-01',recovery_date:'2026-02-03',notes:'Original syntetisk kildetekst'};
+    const wrap=(value:typeof episode)=>({rows:[{export:{illness_episode:[value]}}]});
+    const first=await plan(42,wrap(episode));await persistPrivateImports(db!,replayOwnerId,first);
+    const externalId=first.batches[1].healthEvents[0].source.externalId!;
+    const [original]=await db!`select * from public.health_events where user_id=${replayOwnerId} and source->>'externalId'=${externalId}`;
+    const before=eventView(original);
+    await db!.begin(tx=>updateHealthEventWithInsightsTx(tx,replayOwnerId,before.id,{type:before.type,title:before.title,startDate:before.startDate,endDate:before.endDate,notes:'Manuelt rettet syntetisk beskrivelse',symptoms:[{code:'synthetic-added',label:'Syntetisk tilføyd symptom'}],factors:before.factors??[],actions:before.actions??[],expectedRevision:1,requestId:crypto.randomUUID()}));
+    const [edited]=await db!`select * from public.health_events where user_id=${replayOwnerId} and id=${before.id}`;
+    const retry=structuredClone(first);for(const batch of retry.batches)batch.requestId=crypto.randomUUID();await persistPrivateImports(db!,replayOwnerId,retry);
+    const [identical]=await db!`select * from public.health_events where user_id=${replayOwnerId} and id=${before.id}`;
+    expect(identical.notes).toBe(edited.notes);expect(identical.symptoms).toEqual(edited.symptoms);expect(identical.revision).toBe(edited.revision);expect(identical.import_conflict).toBeNull();
+    const changed=await plan(42,wrap({...episode,notes:'Ny syntetisk kildetekst'}));await persistPrivateImports(db!,replayOwnerId,changed);
+    const [conflicted]=await db!`select * from public.health_events where user_id=${replayOwnerId} and id=${before.id}`;
+    expect(conflicted.notes).toBe(edited.notes);expect(conflicted.symptoms).toEqual(edited.symptoms);expect(conflicted.source).toEqual(edited.source);
+    expect(conflicted.import_conflict).toMatchObject({notes:'Ny syntetisk kildetekst'});
+    const again=structuredClone(changed);for(const batch of again.batches)batch.requestId=crypto.randomUUID();await persistPrivateImports(db!,replayOwnerId,again);
+    const [replayed]=await db!`select revision,import_conflict from public.health_events where user_id=${replayOwnerId} and id=${before.id}`;expect(replayed).toEqual({revision:conflicted.revision,import_conflict:conflicted.import_conflict});
+    const [audit]=await db!`select before_record from public.source_revisions where user_id=${replayOwnerId} and record_table='health_events' and record_id=${before.id} order by known_at,id limit 1`;expect(audit.before_record.notes).toBe(episode.notes);
+  });
+  it("retains a manual clinical correction and queues changed import content for review", async () => {
+    const ownerId=replayOwnerId;
+    const wrap=(name:string)=>({rows:[{export:{health_details:[{id:"synthetic-clinical-replay",detail_type:"condition",name}]}}]});
+    const first=await plan(42,wrap("Syntetisk opprinnelig"));await persistPrivateImports(db!,ownerId,first);
+    const externalId=first.batches[1].result.clinicalRecords[0].source.externalId!;
+    const [old]=await db!`select * from public.clinical_records where user_id=${ownerId} and external_id=${externalId}`;
+    await db!.begin(tx=>saveHealthRecordTx(tx,ownerId,{kind:"condition",name:"Syntetisk manuell rettelse",notes:"Bevar"},old.id,old.revision));
+    const unchangedSource=structuredClone(first);for(const batch of unchangedSource.batches)batch.requestId=crypto.randomUUID();await persistPrivateImports(db!,ownerId,unchangedSource);
+    const [untouched]=await db!`select needs_review,import_conflict,revision from public.clinical_records where user_id=${ownerId} and id=${old.id}`;
+    expect(untouched).toMatchObject({needs_review:false,import_conflict:null,revision:2});
+    const changed=await plan(42,wrap("Syntetisk endret import"));await persistPrivateImports(db!,ownerId,changed);
+    const [saved]=await db!`select id,revision,data,source_provider,external_id,needs_review,import_conflict from public.clinical_records where user_id=${ownerId} and id=${old.id}`;
+    expect(saved).toMatchObject({id:old.id,data:{name:"Syntetisk manuell rettelse",notes:"Bevar",details:{original:{name:"Syntetisk opprinnelig"}}},source_provider:"prototype",external_id:externalId,needs_review:true,import_conflict:{data:{name:"Syntetisk endret import"}}});
+    const replay=structuredClone(changed);for(const batch of replay.batches)batch.requestId=crypto.randomUUID();await persistPrivateImports(db!,ownerId,replay);
+    expect((await db!`select revision from public.clinical_records where user_id=${ownerId} and id=${old.id}`)[0].revision).toBe(saved.revision);
+  });
   it("persists sources/provenance and receipts once without replacing manual entries or leaking owners", async () => {
     const prepared = await plan();
     await db!`insert into public.daily_entries(user_id,date,kind,note) values(${ownerId},'2026-01-01','day','Syntetisk manuelt notat')`;

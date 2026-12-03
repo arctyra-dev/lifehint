@@ -17,6 +17,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() => new Response('<!doctype html><html lang="nb"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeHint · Frakoblet</title><body style="font:16px system-ui;background:#f4f7f7;color:#1c333b;padding:48px 24px;max-width:460px;margin:auto"><h1>Du er frakoblet</h1><p>LifeHint trenger nett for å hente og lagre private opplysninger. Ingen helsedata er lagret for frakoblet bruk.</p><a href="/today" style="color:#266e6a">Prøv igjen</a></body></html>', { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
+    event.respondWith(fetch(event.request).catch(() => new Response('<!doctype html><html lang="nb"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeHint · Frakoblet</title><body style="font:16px system-ui;background:#F7F8FC;color:#172238;padding:48px 24px;max-width:460px;margin:auto"><h1>Du er frakoblet</h1><p>LifeHint trenger nett for å hente og lagre private opplysninger. Ingen helsedata er lagret for frakoblet bruk.</p><a href="/today" style="color:#4E57A8">Prøv igjen</a></body></html>', { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
   }
 });

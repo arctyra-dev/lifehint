@@ -1,0 +1,5 @@
+.select { width: 100%; min-width: 0; max-width: 100%; }
+.select > [data-slot="select-value"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.options { max-width: calc(100vw - 2rem); }
+.options [data-slot="select-item"] { white-space: normal; overflow-wrap: anywhere; }
+.options [data-slot="select-item"] > span:last-child { min-width: 0; }

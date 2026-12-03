@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { getDb } from "../server/db";
 import { enqueueJobTx } from "../server/queue";
-import { localDate } from "./policy";
+import { garminScheduleSlot, localDate } from "./policy";
 
 /** Stable request identity across worker restarts and concurrent scheduler processes. */
 export function scheduledRequestId(userId:string,kind:string,slot:string):string {
@@ -23,6 +23,8 @@ export async function scheduleDueJobs(now=new Date()):Promise<void>{
     const [connection]=await tx`select * from private.connections where user_id=${profile.user_id} and provider='garmin' and status='connected' for update`;
     if(!connection)return;
     const [pending]=await tx`select id from private.jobs where user_id=${profile.user_id} and provider='garmin' and kind='sync_garmin' and status in ('queued','running') limit 1`;
-    if(!pending)await enqueueJobTx(tx,profile.user_id,"sync_garmin",{},scheduledRequestId(profile.user_id,`sync_garmin:${connection.generation}`,halfDay),"garmin");
+    // The device must have uploaded to Garmin; this queues a bounded refresh,
+    // not a guarantee that complete activity data is available at each slot.
+    if(!pending)await enqueueJobTx(tx,profile.user_id,"sync_garmin",{},scheduledRequestId(profile.user_id,`sync_garmin:${connection.generation}`,garminScheduleSlot(now)),"garmin");
   });
 }

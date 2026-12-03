@@ -1,63 +1,60 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useId, useState } from "react";
+import { CalendarDays } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { EmptyState, ErrorState, Panel, Source } from "@/components/common";
-import { localDate, formatDate, useResource } from "@/hooks/use-resource";
-import { api } from "@/lib/api-client";
-import type { ClinicalRecord, HealthEvent, ProfileView } from "@/contracts";
+import { EmptyState, Panel } from "@/components/common";
+import { formatDate } from "@/hooks/use-resource";
+import { HealthRecordEditor } from "@/components/health-record-editor";
+import type { ClinicalRecord, ProfileView,LabResultGroup } from "@/contracts";
+import {LabGroupEditor} from './lab-group-editor';
+import {LabGroupSort} from './lab-group-sort';
+import { getHealthSection, healthTabs } from "@/lib/health-navigation";
+import { HealthMetadataSummary,PreferenceMetadataBadges,explicitGoalCategory } from "@/components/health-metadata";
+import { healthRecordFacts } from "@/domain/health-record-facts";
+import styles from "./health-profile.module.css";
+import { cn } from "@/lib/utils";
 
-const sourceLabels: Record<string, string> = {
-  frequency: "Hyppighet", age: "Alder", height: "Høyde", height_cm: "Høyde (cm)", weight: "Vekt", weight_kg: "Vekt (kg)", gender: "Kjønn", sex: "Kjønn", birth_date: "Fødselsdato", birthday: "Fødselsdato", birth_year: "Fødselsår",
-  name: "Navn", title: "Tittel", description: "Beskrivelse", note: "Notat", notes: "Notater", date: "Dato i kilden", start_date: "Startdato i kilden", end_date: "Sluttdato i kilden", time_zone: "Tidssone", value: "Verdi", unit: "Enhet", operator: "Sammenligningstegn",
-  dose: "Dose", dose_value: "Doseverdi", dose_unit: "Doseenhet", dosage: "Dosering", medication: "Medisin", medication_name: "Medisinnavn", condition: "Tilstand", symptom: "Symptom", severity: "Styrke", result: "Resultat", reference_range: "Referanseområde", lab_name: "Prøvenavn",
-  goal: "Mål", target: "Målverdi", target_value: "Målverdi", target_date: "Måldato i kilden", priority: "Prioritet", status: "Status", category: "Kategori", preference: "Preferanse", preferred: "Foretrukket", likes: "Liker", dislikes: "Liker ikke", activity_level: "Aktivitetsnivå", sleep_goal: "Søvnmål",
-  exercise_name: "Øvelse", body_part: "Kroppsdel", session: "Økt", session_focus: "Fokus for økten", session_order: "Rekkefølge i økten", set_count: "Antall sett", rep_min: "Repetisjoner fra", rep_max: "Repetisjoner til", duration_low_min: "Varighet fra (minutter)", duration_high_min: "Varighet til (minutter)", length_meter: "Lengde (meter)", warm_up: "Oppvarming", drop: "Droppsett (kildeverdi)", week: "Uke", day: "Dag", rest: "Hvile", rest_seconds: "Hvile (sekunder)", equipment: "Utstyr", intensity: "Intensitet", exercise_type: "Øvelsestype",
-};
-const collectionLabels: Record<string, string> = { profile: "Profil", profiles: "Profiler", "4_week_program": "Fireukers treningsprogram", training: "Trening", archive: "Arkiv", preferences: "Preferanser", goals: "Mål", conditions: "Tilstander", regimens: "Rutiner og medisiner", medications: "Medisiner", labs: "Prøvesvar", lab_results: "Prøvesvar" };
-function sourceKey(key: string) { return key.replace(/([a-z0-9])([A-Z])/g, "$1_$2").replace(/[-\s]+/g, "_").toLowerCase(); }
-function hiddenSourceKey(key: string) {
-  const normalized = sourceKey(key);
-  return normalized.startsWith("_") || /(?:^|_)(?:id|ids|uid|uuid|fk|foreign_key|identifier)$/.test(normalized) || /(?:^|_)(?:password|token|secret|api_key)$/.test(normalized) || ["profile", "user", "owner", "created_at", "updated_at", "deleted_at"].includes(normalized);
+function needsReview(record: ClinicalRecord) {
+  return record.needsReview === true || record.kind === "archive" || !["condition", "regimen", "lab", "goal", "preference"].includes(record.kind)
+    || record.kind === "regimen" && !["medication", "supplement"].includes(record.subtype ?? "")
+    || record.kind === "preference" && !["food", "training"].includes(record.subtype ?? "");
 }
-function sourceLabel(key: string) {
-  const normalized = sourceKey(key);
-  if (sourceLabels[normalized]) return sourceLabels[normalized];
-  const humanized = normalized.replace(/_/g, " ");
-  return humanized.charAt(0).toLocaleUpperCase("nb") + humanized.slice(1, 100);
-}
-function sourceValue(value: unknown, budget: { remaining: number }, depth = 0): ReactNode {
-  if (budget.remaining-- <= 0) return <span className="subtle">Her vises et utvalg av opplysningene fra importen.</span>;
-  if (value === null || value === undefined || value === "") return "Ikke oppgitt";
-  if (typeof value === "boolean") return value ? "Ja" : "Nei";
-  if (typeof value === "number") return Number.isFinite(value) ? value.toLocaleString("nb-NO", { maximumSignificantDigits: 21 }) : "Ukjent tallverdi";
-  if (typeof value === "string") return value.length > 2000 ? `${value.slice(0, 2000)} … (avkortet)` : value;
-  if (depth >= 3) return <span className="subtle">Denne opplysningen er for omfattende til å vises her.</span>;
-  if (Array.isArray(value)) {
-    if (!value.length) return "Ingen opplysninger";
-    return <ol className="flex list-inside list-decimal flex-col gap-2">{value.slice(0, 20).map((item, index) => <li key={index}>{sourceValue(item, budget, depth + 1)}</li>)}{value.length > 20 && <li className="subtle">{value.length - 20} flere verdier er utelatt.</li>}</ol>;
-  }
-  if (typeof value === "object") {
-    const fields = Object.entries(value).filter(([key]) => !hiddenSourceKey(key));
-    if (!fields.length) return "Ingen øvrige kildeopplysninger";
-    return <dl className="flex flex-col gap-2">{fields.slice(0, 60).map(([key, field]) => <div key={key}><dt className="text-sm font-medium">{sourceLabel(key)}</dt><dd className="whitespace-pre-wrap break-words text-sm text-muted-foreground [overflow-wrap:anywhere]">{sourceValue(field, budget, depth + 1)}</dd></div>)}{fields.length > 60 && <div className="subtle">{fields.length - 60} flere felt er utelatt.</div>}</dl>;
-  }
-  return "Kildeverdien kan ikke vises";
-}
-function ImportedDetails({ record }: { record: ClinicalRecord }) {
-  if (!record.details || !Object.keys(record.details).length) return null;
-  const { collection, original, frequency, datesUnconfirmed, dateUnconfirmed, ...other } = record.details;
-  const fields = { ...(frequency !== undefined && frequency !== null ? { frequency } : {}), ...other };
-  const originalFields = typeof original === "object" && original !== null && !Array.isArray(original) ? Object.fromEntries(Object.entries(original).filter(([key]) => !(frequency !== undefined && frequency !== null && sourceKey(key) === "frequency"))) : original;
-  const budget = { remaining: 200 };
-  return <details className="mt-3 rounded-md border border-border p-3"><summary className="cursor-pointer text-sm font-medium text-primary">Vis kildeopplysninger</summary><div className="mt-3 flex flex-col gap-4"><p className="subtle">Her ser du opplysningene slik de ble importert. Datoer og enheter vises når de er oppgitt i kilden.</p>{typeof collection === "string" && <p className="subtle">Importert fra: {collectionLabels[sourceKey(collection)] ?? sourceLabel(collection)}</p>}{(datesUnconfirmed === true || dateUnconfirmed === true) && <p className="text-sm">Dato er ikke bekreftet i kilden.</p>}{Object.keys(fields).length > 0 && sourceValue(fields, budget)}{originalFields !== undefined && <div>{sourceValue(originalFields, budget)}</div>}</div></details>;
+function ClinicalRow({ record, onSaved,labGroups }: { record: ClinicalRecord; onSaved?: () => void;labGroups?:LabResultGroup[] }) {
+  const titleId = useId();
+  const [metadataBusy,setMetadataBusy]=useState(false);
+  const kind = ["condition", "regimen", "lab", "goal", "preference", "archive"].includes(record.kind) ? record.kind as "condition" | "regimen" | "lab" | "goal" | "preference" | "archive" : "archive";
+  const facts=healthRecordFacts(record);
+  return <article className={cn("clinical-card",styles.card)} aria-labelledby={titleId}><header className="clinical-card-heading"><div><h4 id={titleId}>{record.name}</h4>{record.kind!=="condition"&&record.kind!=="regimen"&&record.date && <p className="clinical-date"><CalendarDays aria-hidden="true"/><time dateTime={record.date.slice(0, 10)}>{formatDate(record.date.slice(0, 10))}</time></p>}{needsReview(record)&&<p className="subtle">Til gjennomgang</p>}</div><HealthRecordEditor record={record} kind={kind} onSaved={onSaved} disabled={metadataBusy} labGroups={labGroups}/></header>
+    {facts.length>0&&<dl className={cn("clinical-facts",styles.facts)}>{facts.map(fact=><div key={fact.key}><dt>{fact.label}</dt><dd>{fact.value}{fact.unconfirmed&&<span className={styles.unconfirmed}>Ikke bekreftet</span>}</dd></div>)}</dl>}
+    {record.kind==="goal"&&<HealthMetadataSummary record={record}/>}
+    {record.kind==="preference"&&<PreferenceMetadataBadges record={record} onSaved={onSaved} onDraftChange={setMetadataBusy}/>}
+    {record.notes && <div className="clinical-note"><p>{record.notes}</p></div>}
+  </article>;
 }
 
-export function ProfileRecords({ profile }: { profile: ProfileView }) { const groups: { code: keyof Pick<ProfileView, "conditions" | "regimens" | "labResults" | "goals" | "preferences" | "archive">; label: string }[] = [{ code: "conditions", label: "Tilstander" }, { code: "regimens", label: "Rutiner og medisiner" }, { code: "labResults", label: "Prøvesvar" }, { code: "goals", label: "Mål" }, { code: "preferences", label: "Preferanser" }, { code: "archive", label: "Arkiv" }]; return <Panel title="Helseprofil og importert historikk" description="Se tidligere registrerte opplysninger om helsen din. Kilden vises ved hver oppføring, også når datoen er ukjent."><Tabs defaultValue="conditions"><TabsList className="h-auto flex-wrap justify-start">{groups.map((group) => <TabsTrigger value={group.code} key={group.code}>{group.label}</TabsTrigger>)}</TabsList>{groups.map((group) => <TabsContent value={group.code} key={group.code}>{profile[group.code].length ? profile[group.code].map((record: ClinicalRecord) => <div className="clinical-row" key={record.id}><div className="row"><strong>{record.name}</strong><Source source={record.source}/></div>{record.value !== undefined && record.value !== null && <p>{record.operator ?? ""} {String(record.value)} {record.unit ?? ""}</p>}<p>{record.date ? formatDate(record.date.slice(0, 10)) : "Dato ukjent"}</p>{record.notes && <p className="whitespace-pre-wrap">{record.notes}</p>}<ImportedDetails record={record}/></div>) : <EmptyState title={`Ingen opplysninger i ${group.label.toLocaleLowerCase("nb")}`}/>}</TabsContent>)}</Tabs></Panel>; }
-export function EventSettings() { const events = useResource<{ events: HealthEvent[] }>("events"); const [type, setType] = useState("illness"); const [title, setTitle] = useState(""); const [start, setStart] = useState(localDate()); const [end, setEnd] = useState(""); const [notes, setNotes] = useState(""); const [pending, setPending] = useState(false); const [error, setError] = useState(""); async function save(e: FormEvent) { e.preventDefault(); setPending(true); setError(""); try { await api("events", { method: "POST", body: JSON.stringify({ type, title, startDate: start, endDate: end || null, notes }) }); toast.success("Hendelsen er lagret."); setTitle(""); setNotes(""); events.reload(); } catch (e) { setError(e instanceof Error ? e.message : "Hendelsen ble ikke lagret. Kontroller datoene og prøv igjen."); } finally { setPending(false); } } return <Panel title="Sykdom, skade og hendelser" description="Legg til sykdom, skade eller andre hendelser du vil se i sammenheng med dagsformen."><div className="stack"><form onSubmit={save}><FieldGroup><Field><FieldLabel>Type hendelse</FieldLabel><Select value={type} onValueChange={setType}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent><SelectGroup><SelectItem value="illness">Sykdom</SelectItem><SelectItem value="injury">Skade</SelectItem><SelectItem value="other">Annen hendelse</SelectItem></SelectGroup></SelectContent></Select></Field><Field><FieldLabel htmlFor="event-title">Navn</FieldLabel><Input id="event-title" required maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)}/></Field><div className="equal-columns"><Field><FieldLabel htmlFor="event-start">Fra dato</FieldLabel><Input id="event-start" type="date" required max={localDate()} value={start} onChange={(e) => setStart(e.target.value)}/></Field><Field><FieldLabel htmlFor="event-end">Til dato (valgfritt)</FieldLabel><Input id="event-end" type="date" min={start} max={localDate()} value={end} onChange={(e) => setEnd(e.target.value)}/></Field></div><Field><FieldLabel htmlFor="event-notes">Egne notater</FieldLabel><Textarea id="event-notes" maxLength={8000} value={notes} onChange={(e) => setNotes(e.target.value)}/></Field>{error && <ErrorState message={error}/>}<Button disabled={pending} type="submit">{pending ? "Lagrer …" : "Lagre hendelse"}</Button></FieldGroup></form>{events.error && <ErrorState message={events.error} retry={events.reload}/>} {events.data?.events.map((event) => <div className="data-row" key={event.id}><div><strong>{event.title}</strong><p className="subtle">{formatDate(event.startDate, false)} – {event.endDate ? formatDate(event.endDate, false) : "sluttdato ikke oppgitt"}</p><p className="prose-note">{event.notes}</p></div><Source source={event.source}/></div>)}</div></Panel>; }
+function LabGroups({records,groups,onSaved}:{records:ClinicalRecord[];groups:LabResultGroup[];onSaved?:()=>void}){
+  const known=new Set(groups.map(group=>group.id)),ungrouped=records.filter(record=>!record.labGroupId||!known.has(record.labGroupId));
+  const renderRecords=(rows:ClinicalRecord[])=>rows.length?<div className="clinical-list">{rows.map(record=><ClinicalRow key={record.id} record={record} labGroups={groups} onSaved={onSaved}/>)}</div>:<p className="subtle">Ingen prøvesvar i denne gruppen ennå.</p>;
+  return <div className="flex min-w-0 flex-col gap-7"><div className="flex flex-wrap items-center gap-3"><LabGroupEditor onSaved={onSaved}/><p className="subtle">Velg grupper og rekkefølge selv.</p></div><LabGroupSort groups={groups} onSaved={()=>onSaved?.()} renderGroup={(group,handle)=><section aria-label={`Prøvesvargruppe ${group.name}`} className="flex min-w-0 flex-col gap-4"><div className="flex min-w-0 flex-wrap items-center gap-2">{handle}<h4 className="min-w-0 flex-1 break-words text-base font-semibold [overflow-wrap:anywhere]">{group.name}</h4><LabGroupEditor group={group} onSaved={onSaved}/><HealthRecordEditor kind="lab" labGroups={groups} initialGroupId={group.id} onSaved={onSaved}/></div>{renderRecords(records.filter(record=>record.labGroupId===group.id))}</section>}/><section aria-label="Prøvesvar uten gruppe" className="flex min-w-0 flex-col gap-4"><h4 className="text-base font-semibold">Uten gruppe</h4>{renderRecords(ungrouped)}</section></div>;
+}
+
+function GoalGroups({records,onSaved}:{records:ClinicalRecord[];onSaved?:()=>void}){
+  const groups=[{category:"training",title:"Treningsmål"},{category:"nutrition",title:"Kostholdsmål"},{category:"weight",title:"Vektmål"},{category:"other",title:"Andre eller ikke kategorisert"}] as const;
+  return <div className={styles.goalGroups}>{groups.map(group=>{
+    const selected=records.filter(record=>{const category=explicitGoalCategory(record);return group.category==="other"?category==="other"||category===null:category===group.category;});
+    return <section key={group.category} aria-label={group.title} className={styles.goalGroup}><h4 className={styles.goalHeading}>{group.title}</h4><div className="clinical-list">{selected.length?selected.map(record=><ClinicalRow key={record.id} record={record} onSaved={onSaved}/>):<p className="subtle">Ingen mål i denne gruppen ennå.</p>}</div></section>;
+  })}</div>;
+}
+
+export function ProfileRecords({ profile, onSaved, section, onSectionChange }: { profile: ProfileView; onSaved?: () => void; section?: string; onSectionChange?: (id: string) => void }) {
+  const all = [...profile.conditions, ...profile.regimens, ...profile.labResults, ...profile.goals, ...profile.preferences].filter(record=>!record.reviewedMapping);
+  return <Panel title="Opplysninger om deg" description="Legg til og rett opplysninger om helsen din.">
+    <Tabs {...(section ? { value: getHealthSection(section).tab } : { defaultValue: "conditions" })} onValueChange={value => { const tab = healthTabs.find(item => item.code === value); if (tab) onSectionChange?.(tab.sections[0].id); }}><TabsList className="health-tabs" aria-label="Helseopplysninger">{healthTabs.map(tab => <TabsTrigger value={tab.code} key={tab.code}>{tab.label}</TabsTrigger>)}</TabsList>
+      {healthTabs.map(tab => <TabsContent value={tab.code} key={tab.code}><div className="flex flex-col gap-7">{tab.sections.map(section => {
+        const records = all.filter(item => item.kind === section.actionKind && (!section.subtype || item.subtype === section.subtype));
+        return <section key={section.id} id={`health-${section.id}`} className={cn("health-section",styles.section)} aria-label={section.title}><div className={cn("health-section-heading",styles.sectionHeading)}><h3 tabIndex={-1}>{section.title}</h3><HealthRecordEditor kind={section.actionKind} subtype={section.subtype} onSaved={onSaved} labGroups={profile.labGroups}/></div>{section.actionKind==='lab'?<LabGroups records={records} groups={profile.labGroups??[]} onSaved={onSaved}/>:section.actionKind==="goal"?<GoalGroups records={records} onSaved={onSaved}/>:<div className="clinical-list">{records.length ? records.map(item => <ClinicalRow key={item.id} record={item} onSaved={onSaved}/>) : <EmptyState title="Ingen opplysninger ennå">Du kan legge til opplysninger når du ønsker.</EmptyState>}</div>}</section>;
+      })}</div></TabsContent>)}
+    </Tabs>
+  </Panel>;
+}

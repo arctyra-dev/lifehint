@@ -12,7 +12,10 @@ import { snapshotInputHash } from "../src/domain/analysis";
 import { nonnegative, utcTimestamp, validDate } from "../src/integrations/types";
 import { saveEntryTx } from "../src/server/repository";
 import { invalidateAndScheduleInsightsTx } from "../src/server/insight-refresh";
+import { invalidateHealthEventIntervalTx } from "../src/server/event-jobs";
 import { loadLocalEnv } from "./env";
+import {prototypeEntityIdentity,redactRetiredPrototypeEnvelope} from '../src/domain/retired-clinical-sources';
+import {redactRetiredPrototypeEnvelopesTx} from '../src/server/health-review-retirement';
 
 const MAPPER_VERSION = "private-import-v4";
 export const PROTOTYPE_TIME_ZONE_LIMITATION = "Prototype activity timestamps preserve their supplied UTC offset. No recorded IANA location time zone was supplied; Europe/Paris is only the owner's display/analysis frame, not a verified activity location time zone.";
@@ -40,11 +43,6 @@ export function assertPrivateImportDatabase(value: string, mode: "development" |
   const url = new URL(value);
   if (!["postgres:", "postgresql:"].includes(url.protocol) || !["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.port !== (mode === "test" ? "55332" : "55322") || url.pathname !== "/postgres" || url.username !== "postgres" || url.search || url.hash) throw new Error("Private import requires the matching isolated LifeHint loopback database");
 }
-function entityIdentity(collection: string, row: Row): string {
-  if ((typeof row.id === "string" || typeof row.id === "number") && String(row.id).trim()) return String(row.id);
-  if (collection === "illness_symptom" && row.illness_id !== undefined && row.symptom_id !== undefined && typeof row.start_date === "string") return `${String(row.illness_id)}:${String(row.symptom_id)}:${row.start_date}`;
-  return `unidentified:${snapshotInputHash([row])}`;
-}
 function clinicalKind(collection: string, row: Row): string {
   if (collection === "profile_goals") return "goal";
   if (["profile_sports", "profile_workout_availability", "nutrition_preferences", "nutrition_targets_daily"].includes(collection)) return "preference";
@@ -71,7 +69,7 @@ function preparePrototype(input: unknown, sourceId: string, importedAt: string):
       for (const raw of rawRows) {
         const parsed = objectSchema.safeParse(raw);
         if (!parsed.success) { result.quarantined.push({ sourceId: `${sourceId}:${collection}`, reason: "Non-object entity; complete envelope preserved", raw }); continue; }
-        const row = parsed.data; const identity = entityIdentity(collection, row); const externalId = `${sourceId}:${collection}:${identity}`; const ref = source(externalId, importedAt);
+        const row = parsed.data; const identity = prototypeEntityIdentity(collection, row); const externalId = `${sourceId}:${collection}:${identity}`; const ref = source(externalId, importedAt);
         result.rawRecords.push({ kind: "prototype_entity", externalId, payload: { collection, original: row } });
         if (identity.startsWith("unidentified:")) result.warnings.push(`${externalId}: no primary source ID; content identity retained for review`);
         if (collection === "activities") {
@@ -145,13 +143,22 @@ export async function persistPrivateImports(db: Db, ownerId: string, plan: Priva
       if (replay) return { ...replay.result as BatchReceipt, replayed: true };
       const [run] = await tx`insert into public.import_runs(user_id,source_provider,request_id,status,data) values(${ownerId},${batch.provider},${batch.requestId},'running',${json(tx, { version: plan.version, inputHash: batch.inputHash, sourceId: batch.sourceId })}) on conflict(user_id,request_id) do update set status='running' returning id`;
       const counts: ImportCounts = { raw: 0, metrics: 0, sleep: 0, activities: 0, clinical: 0, events: 0, entries: 0, skippedEntries: 0 }; const rawIds = new Map<string, string>();
+      const retired=new Set((await tx`select external_id from private.clinical_source_retirements where user_id=${ownerId} and source_provider=${batch.provider}`).map(row=>String(row.external_id)));
+      // A retired clinical copy can share evidence with a retained normalized
+      // record. Its raw source and full source envelope must remain available.
+      const shared=new Set((await tx`select distinct r.external_id from public.raw_records r join public.provenance p on p.user_id=r.user_id and p.raw_record_id=r.id where r.user_id=${ownerId} and r.source_provider=${batch.provider} and p.target_table<>'clinical_records'`).map(row=>String(row.external_id)));
+      for(const ref of [...batch.result.metrics,...batch.result.sleepSessions,...batch.result.activities,...batch.result.entries,...batch.healthEvents])if(ref.source.externalId)shared.add(ref.source.externalId);
+      const exclusive=new Set([...retired].filter(id=>!shared.has(id)));
       const rawKnowledge = new Map<string, { importedAt: string; knownAt: string }>();
       const changedDates = new Set<string>();
       for (const raw of batch.result.rawRecords) {
-        const [saved] = await tx`insert into public.raw_records(user_id,source_provider,external_id,data,observed_at,imported_at,known_at) values(${ownerId},${batch.provider},${raw.externalId},${json(tx, raw)},${raw.observedAt ?? null},${plan.importedAt},${plan.importedAt}) on conflict(user_id,source_provider,external_id) do update set data=excluded.data,observed_at=excluded.observed_at returning id,imported_at,to_char(known_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as known_iso`;
+        if(exclusive.has(raw.externalId))continue;
+        const retainedRaw=batch.provider==='prototype'?redactRetiredPrototypeEnvelope(raw,exclusive):raw;
+        const [saved] = await tx`insert into public.raw_records(user_id,source_provider,external_id,data,observed_at,imported_at,known_at) values(${ownerId},${batch.provider},${raw.externalId},${json(tx, retainedRaw)},${raw.observedAt ?? null},${plan.importedAt},${plan.importedAt}) on conflict(user_id,source_provider,external_id) do update set data=excluded.data,observed_at=excluded.observed_at returning id,imported_at,to_char(known_at at time zone 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as known_iso`;
         rawIds.set(raw.externalId, String(saved.id)); counts.raw++;
         rawKnowledge.set(raw.externalId, { importedAt: new Date(saved.imported_at).toISOString(), knownAt: String(saved.known_iso) });
       }
+      if(batch.provider==='prototype')await redactRetiredPrototypeEnvelopesTx(tx,ownerId,exclusive);
       for (const metric of batch.result.metrics) {
         const [prior] = await tx`select date,known_at::text as knowledge_version from public.daily_metrics where user_id=${ownerId} and source_provider=${batch.provider} and external_id=${metric.source.externalId!} and code=${metric.code}`;
         const [saved] = await tx`insert into public.daily_metrics(user_id,date,code,value,unit,label,data,source,source_provider,external_id,observed_at,local_time_zone,imported_at,known_at) values(${ownerId},${metric.date},${metric.code},${metric.value},${metric.unit},${metric.label},${json(tx, { quality: metric.quality })},${json(tx, cleanSource(metric.source))},${batch.provider},${metric.source.externalId!},null,'Europe/Paris',${plan.importedAt},${plan.importedAt}) on conflict(user_id,source_provider,external_id,code) do update set date=excluded.date,value=excluded.value,unit=excluded.unit,label=excluded.label,data=excluded.data,source=excluded.source returning id,known_at::text as knowledge_version`;
@@ -171,29 +178,50 @@ export async function persistPrivateImports(db: Db, ownerId: string, plan: Priva
         if (!prior || prior.knowledge_version !== saved.knowledge_version) { changedDates.add(dateText(saved.date)); if (prior) changedDates.add(dateText(prior.date)); }
       }
       for (const record of batch.result.clinicalRecords) {
+        if(retired.has(record.source.externalId!))continue;
         const data = { ...record, source: cleanSource(record.source) };
-        const [prior] = await tx`select data->>'date' as date,known_at::text as knowledge_version from public.clinical_records where user_id=${ownerId} and source_provider=${batch.provider} and external_id=${record.source.externalId!}`;
-        const [saved] = await tx`insert into public.clinical_records(user_id,kind,data,source_provider,external_id,known_at) values(${ownerId},${record.kind},${json(tx, data)},${batch.provider},${record.source.externalId!},${plan.importedAt}) on conflict(user_id,source_provider,external_id) do update set kind=excluded.kind,data=excluded.data returning id,known_at::text as knowledge_version`;
+        const [prior] = await tx`select id,kind,data,manual_override,import_conflict,data->>'date' as date,known_at::text as knowledge_version from public.clinical_records where user_id=${ownerId} and source_provider=${batch.provider} and external_id=${record.source.externalId!} for update`;
+        // Compare source against its last imported version, not the corrected
+        // current record. Existing source_revisions retain both prior proposals
+        // and the source state immediately before the first manual correction.
+        let baseline:unknown=prior&&!prior.manual_override?{kind:prior.kind,data:prior.data}:prior?.import_conflict;
+        if(prior?.manual_override&&!baseline){
+          const revisions=await tx`select before_record,after_record from public.source_revisions where user_id=${ownerId} and record_table='clinical_records' and record_id=${prior.id} order by known_at desc,id desc`;
+          baseline=revisions.find(revision=>revision.after_record.import_conflict)?.after_record.import_conflict;
+          if(!baseline){const correction=revisions.find(revision=>!revision.before_record.manual_override&&revision.after_record.manual_override);if(correction)baseline={kind:correction.before_record.kind,data:correction.before_record.data};}
+        }
+        const sourceChanged=!baseline||snapshotInputHash([baseline])!==snapshotInputHash([{kind:record.kind,data}]);
+        const [saved] = await tx`insert into public.clinical_records(user_id,kind,data,source_provider,external_id,known_at) values(${ownerId},${record.kind},${json(tx, data)},${batch.provider},${record.source.externalId!},${plan.importedAt}) on conflict(user_id,source_provider,external_id) do update set
+          kind=case when clinical_records.manual_override then clinical_records.kind else excluded.kind end,
+          data=case when clinical_records.manual_override then clinical_records.data else excluded.data end,
+          needs_review=case when clinical_records.manual_override and ${sourceChanged} then true else clinical_records.needs_review end,
+          import_conflict=case when clinical_records.manual_override and ${sourceChanged} then jsonb_build_object('kind',excluded.kind,'data',excluded.data) else clinical_records.import_conflict end
+          returning id,known_at::text as knowledge_version`;
         await provenance(tx, ownerId, run.id, rawIds.get(record.source.externalId!), "clinical_records", saved.id); counts.clinical++;
         if (!prior || prior.knowledge_version !== saved.knowledge_version) { if (isoDate(record.date)) changedDates.add(record.date!); if (prior && isoDate(prior.date)) changedDates.add(prior.date); }
       }
       for (const event of batch.healthEvents) {
-        const [old] = await tx`select id,type,title,start_date::text,end_date::text,notes,source from public.health_events where user_id=${ownerId} and source->>'provider'=${batch.provider} and source->>'externalId'=${event.source.externalId!} order by created_at,id limit 1 for update`;
+        const [old] = await tx`select *,start_date::text as start_date,end_date::text as end_date from public.health_events where user_id=${ownerId} and source->>'provider'=${batch.provider} and source->>'externalId'=${event.source.externalId!} order by created_at,id limit 1 for update`;
         const knowledge = rawKnowledge.get(event.source.externalId!); if (!knowledge) throw new Error("Event source knowledge is missing");
         const eventSource = { ...cleanSource(event.source), importedAt: knowledge.importedAt, knownAt: knowledge.knownAt };
-        const changed = !old || old.type !== event.type || old.title !== event.title || old.start_date !== event.startDate || old.end_date !== event.endDate || old.notes !== event.notes || snapshotInputHash([old.source]) !== snapshotInputHash([eventSource]);
-        const [saved] = !old ? await tx`insert into public.health_events(user_id,type,title,start_date,end_date,notes,source) values(${ownerId},${event.type},${event.title},${event.startDate},${event.endDate},${event.notes},${json(tx, eventSource)}) returning id`
-          : changed ? await tx`update public.health_events set type=${event.type},title=${event.title},start_date=${event.startDate},end_date=${event.endDate},notes=${event.notes},source=${json(tx, eventSource)},updated_at=now() where user_id=${ownerId} and id=${old.id} and source->>'provider'=${batch.provider} and source->>'externalId'=${event.source.externalId!} returning id` : [old];
+        const incoming={type:event.type,title:event.title,startDate:event.startDate,endDate:event.endDate,notes:event.notes,symptoms:event.symptoms??[],factors:event.factors??[],actions:event.actions??[]};
+        const baseline=old?.source_baseline??(old?{type:old.type,title:old.title,startDate:old.start_date,endDate:old.end_date,notes:old.notes,symptoms:old.symptoms??[],factors:old.factors??[],actions:old.actions??[]}:null);
+        const sourceChanged=!baseline||snapshotInputHash([baseline])!==snapshotInputHash([incoming]);
+        const protectedEdit=Boolean(old?.manual_override);
+        // Compare incoming source with its frozen last imported version. Neither
+        // identical replay nor changed source replaces an owner's correction.
+        const newConflict=protectedEdit&&sourceChanged&&snapshotInputHash([old.import_conflict])!==snapshotInputHash([incoming]);
+        const changed=!old||(!protectedEdit&&sourceChanged);
+        const [saved] = !old ? await tx`insert into public.health_events(user_id,type,title,start_date,end_date,notes,symptoms,factors,actions,source,source_baseline) values(${ownerId},${event.type},${event.title},${event.startDate},${event.endDate},${event.notes},${json(tx,incoming.symptoms)},${json(tx,incoming.factors)},${json(tx,incoming.actions)},${json(tx,eventSource)},${json(tx,incoming)}) returning id`
+          : newConflict ? await tx`update public.health_events set import_conflict=${json(tx,incoming)} where user_id=${ownerId} and id=${old.id} returning id`
+          : changed ? await tx`update public.health_events set type=${event.type},title=${event.title},start_date=${event.startDate},end_date=${event.endDate},notes=${event.notes},symptoms=${json(tx,incoming.symptoms)},factors=${json(tx,incoming.factors)},actions=${json(tx,incoming.actions)},source=${json(tx,eventSource)},source_baseline=${json(tx,incoming)},updated_at=now() where user_id=${ownerId} and id=${old.id} and source->>'provider'=${batch.provider} and source->>'externalId'=${event.source.externalId!} returning id` : [old];
         await provenance(tx, ownerId, run.id, rawIds.get(event.source.externalId!), "health_events", saved.id); counts.events++;
         if (changed) {
           const today = new Intl.DateTimeFormat("sv-SE", { timeZone: profile.time_zone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
-          const starts = [event.startDate, ...(old ? [old.start_date] : [])];
-          const ends = [event.endDate ?? today, ...(old ? [old.end_date ?? today] : [])];
-          const from = starts.sort()[0]; const through = ends.sort().at(-1)!;
-          for (const date of [...starts, ...ends]) changedDates.add(date);
-          // Closing an open episode can change context well beyond D+42. Include existing relevant days over its old/new interval.
-          const relevant = await tx`select distinct date from (select date from public.insight_snapshots where user_id=${ownerId} union select date from public.daily_metrics where user_id=${ownerId} union select date from public.daily_entries where user_id=${ownerId}) dates where date between ${from}::date and least(${through}::date,${today}::date)`;
-          for (const row of relevant) changedDates.add(dateText(row.date));
+          // Scan the old and new contexts separately; the gap between moved
+          // closed events does not belong to either interval.
+          if(old)await invalidateHealthEventIntervalTx(tx,ownerId,old.start_date,old.end_date,today);
+          await invalidateHealthEventIntervalTx(tx,ownerId,event.startDate,event.endDate,today);
         }
       }
       for (const entry of batch.result.entries) {

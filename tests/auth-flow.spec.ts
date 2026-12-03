@@ -181,30 +181,41 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   const firstNote = `Uavhengig syntetisk Auth-test ${randomUUID()}`;
   const secondNote = `${firstNote} · revidert`;
   await page.goto(`/register?date=${date}&kind=day`);
-  await page.getByRole("radio", { name: "3 av 5", exact: true }).check();
-  await page.getByLabel("Dagsnotat", { exact: true }).fill(firstNote);
+  const rating=beforeDay.data?.entry?.energy===3?2:3;
+  const ratingSave=page.waitForResponse(response=>response.url()===`${testWebOrigin}/api/day`&&response.request().method()==="PUT");
+  await page.locator("#day").getByRole("radio", { name: `${rating} av 5`, exact: true }).check();
+  const ratingResponse=await ratingSave;expect(ratingResponse.status()).toBe(200);
+  const rated=await ratingResponse.json() as ApiResponse<DailyEntry>;
+  expect(rated.data?.revision).toBe((beforeDay.data?.entry?.revision??0)+1);
+  expect(rated.data?.energy).toBe(rating);
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill(firstNote);
   const firstSave = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/day` && response.request().method() === "PUT");
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
+  await page.locator("#day").getByLabel("Kort notat",{exact:true}).blur();
   const firstResponse = await firstSave;
   expect(firstResponse.status()).toBe(200);
   const first = await firstResponse.json() as ApiResponse<DailyEntry>;
-  expect(first.data?.revision).toBe((beforeDay.data?.entry?.revision ?? 0) + 1);
+  expect(first.data?.revision).toBe((rated.data?.revision ?? 0) + 1);
+  expect(first.data?.note).toBe(firstNote);expect(first.data?.energy).toBe(rating);
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   await page.reload();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue(firstNote);
-  await expect(page.getByRole("radio", { name: "3 av 5", exact: true })).toBeChecked();
-  await page.getByLabel("Dagsnotat", { exact: true }).fill(secondNote);
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue(firstNote);
+  await expect(page.locator("#day").getByRole("radio", { name: `${rating} av 5`, exact: true })).toBeChecked();
+  await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill(secondNote);
   const secondSave = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/day` && response.request().method() === "PUT");
-  await page.getByRole("button", { name: "Lagre dag", exact: true }).click();
+  await page.locator("#day").getByLabel("Kort notat",{exact:true}).blur();
   const secondResponse = await secondSave;
   expect(secondResponse.status()).toBe(200);
   const second = await secondResponse.json() as ApiResponse<DailyEntry>;
   expect(second.data?.revision).toBe((first.data?.revision ?? 0) + 1);
-  const undone = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/day/undo`);
-  await page.getByRole("button", { name: "Angre siste endring", exact: true }).click();
-  expect((await undone).status()).toBe(200);
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue(firstNote);
+  await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
+  await expect(page.getByRole("button", { name: "Angre siste endring", exact: true })).toHaveCount(0);
+  // The ordinary journal no longer displays a receipt/undo toolbar. Keep API
+  // revision undo coverage independently of that presentation choice.
+  const undone=await page.request.post("/api/day/undo",{headers:{Origin:testWebOrigin},data:{entryId:second.data!.id,revision:second.data!.revision,requestId:randomUUID()}});
+  expect(undone.status()).toBe(200);
   await page.reload();
-  await expect(page.getByLabel("Dagsnotat", { exact: true })).toHaveValue(firstNote);
+  await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue(firstNote);
   const after = await page.request.get(`/api/day?date=${date}&kind=day`);
   const afterDay = await after.json() as ApiResponse<DayView>;
   expect(afterDay.data?.entry?.revision).toBe((second.data?.revision ?? 0) + 1);
@@ -235,7 +246,7 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   expect(exported.format).toBe("lifehint-private-export-v1");
   expect(exported.daily_entries?.some((entry) => entry.id === first.data?.id && entry.note === firstNote)).toBe(true);
   expect(exported.daily_entries?.every((entry) => entry.user_id === session.data?.user?.id)).toBe(true);
-  expect(exported.entry_revisions?.filter((revision) => revision.entry_id === first.data?.id).length).toBeGreaterThanOrEqual(3);
+  expect(exported.entry_revisions?.filter((revision) => revision.entry_id === first.data?.id).length).toBeGreaterThanOrEqual(4);
   await download.delete();
   await logoutByVisibleUi(page);
   const loggedOut = await page.request.get(`/api/day?date=${date}&kind=day`);
@@ -281,4 +292,60 @@ test("actual TOTP enrollment gates a later email session until MFA verification"
   await expect(page).toHaveURL(/\/today$/);
   expect((await page.request.get("/api/dashboard")).status()).toBe(200);
   await logoutByVisibleUi(page);
+});
+
+test("actual email OTP supports structured event persistence, replay, revision and export", async ({ page }) => {
+  expect((await page.request.get(`/api/events/${randomUUID()}/metrics`)).status()).toBe(401);
+  await loginByVisibleOtp(page,"demo@lifehint.test");
+  const owner=identities.find(identity=>identity.email==="demo@lifehint.test")!;
+  const title=`Syntetisk hendelseskontroll ${randomUUID()}`;
+  let eventId:string|undefined;
+  let foreignEventId:string|undefined;
+  const metricExternalId=`synthetic-event-metric-${randomUUID()}`;
+  try {
+    await page.goto("/health?section=events");
+    await page.getByRole("button",{name:"Legg til hendelse",exact:true}).click();
+    const editor=page.getByRole("dialog",{name:"Legg til hendelse",exact:true});
+    await editor.getByLabel("Tittel",{exact:true}).fill(title);
+    await editor.getByLabel("Fra dato",{exact:true}).fill("2026-01-03");
+    await editor.getByLabel("Til dato (valgfritt)",{exact:true}).fill("2026-01-05");
+    await editor.getByLabel("Beskrivelse",{exact:true}).fill("Uavhengig syntetisk beskrivelse");
+    await editor.getByRole("button",{name:"Tiltak",exact:true}).click();
+    await editor.getByLabel("Navn på tiltak 1").fill("Syntetisk hvile");
+    const created=page.waitForResponse(response=>response.url()===`${testWebOrigin}/api/events`&&response.request().method()==="POST");
+    await editor.getByRole("button",{name:"Lagre hendelse",exact:true}).click();
+    const response=await created;expect(response.status()).toBe(200);
+    const result=await response.json() as {data:{id:string;revision:number}};eventId=result.data.id;
+    const other=identities.find(identity=>identity.email==="other@lifehint.test")!;
+    const [foreign]=await database!`insert into public.health_events(user_id,type,title,start_date,end_date) values(${other.id},'illness',${title},'2026-01-03','2026-01-05') returning id`;
+    foreignEventId=String(foreign.id);
+    expect((await page.request.get(`/api/events/${foreignEventId}/metrics`)).status()).toBe(404);
+    await database!`insert into public.daily_metrics(user_id,date,code,value,unit,source,source_provider,external_id,local_time_zone,known_at) values(${owner.id},'2026-01-03','stress',0,'score',${database!.json({provider:'garmin'})},'garmin',${metricExternalId},'Europe/Oslo',now())`;
+    const metrics=await page.request.get(`/api/events/${eventId}/metrics`);
+    expect(metrics.status()).toBe(200);expect(metrics.headers()["cache-control"]).toContain("no-store");
+    const metricData=(await metrics.json()).data;
+    expect(metricData.displayedInterval).toEqual({from:'2026-01-03',to:'2026-01-05'});
+    expect(metricData.series.find((series:{code:string})=>series.code==='stress').points[0]).toEqual({date:'2026-01-03',value:0});
+    const input=response.request().postDataJSON();
+    const replay=await page.request.post("/api/events",{data:input,headers:{Origin:testWebOrigin}});expect(replay.status()).toBe(200);
+    expect((await replay.json()).data.id).toBe(eventId);
+    const rows=await database!`select id,actions from public.health_events where user_id=${owner.id} and title=${title}`;expect(rows).toHaveLength(1);expect(rows[0].actions).toMatchObject([{title:"Syntetisk hvile"}]);
+    await page.reload();const card=page.getByRole("article",{name:title,exact:true});await expect(card).toContainText("Syntetisk hvile");
+    await card.getByText("Målinger i perioden",{exact:true}).scrollIntoViewIfNeeded();
+    await expect(card.getByText("Stress",{exact:true}).first()).toBeVisible();
+    await card.getByRole("button",{name:"Rediger hendelse",exact:true}).click();
+    const edit=page.getByRole("dialog",{name:"Rediger hendelse",exact:true});await edit.getByLabel("Beskrivelse",{exact:true}).fill("Syntetisk rettelse");
+    const changed=page.waitForResponse(item=>item.url()===`${testWebOrigin}/api/events/${eventId}`&&item.request().method()==="PATCH");
+    await edit.getByRole("button",{name:"Lagre hendelse",exact:true}).click();expect((await changed).status()).toBe(200);
+    const [saved]=await database!`select revision,notes from public.health_events where user_id=${owner.id} and id=${eventId}`;expect(saved.revision).toBe(result.data.revision+1);expect(saved.notes).toBe("Syntetisk rettelse");
+    const exported=await page.request.get("/api/export");expect(exported.status()).toBe(200);expect(exported.headers()["cache-control"]).toContain("no-store");
+    const data=await exported.json();expect(data.health_events.some((item:{id:string})=>item.id===eventId)).toBe(true);expect(data.healthEventRequests.filter((item:{event_id:string})=>item.event_id===eventId)).toHaveLength(2);
+    await logoutByVisibleUi(page);
+  }finally{
+    if(approvedTestTarget&&database){
+      await database`delete from public.daily_metrics where user_id=${owner.id} and external_id=${metricExternalId}`;
+      if(foreignEventId)await database`delete from public.health_events where id=${foreignEventId} and title=${title}`;
+    }
+    if(eventId&&approvedTestTarget&&database)await database`delete from public.health_events where user_id=${owner.id} and id=${eventId} and title=${title}`;
+  }
 });

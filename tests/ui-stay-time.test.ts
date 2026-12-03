@@ -32,4 +32,9 @@ describe("place-local stay times", () => {
     expect(() => resolveStayTime("2026-02-30T09:00", "Europe/Oslo")).toThrow();
     expect(() => resolveStayTime("2026-10-20T09:00", "Unknown/Zone")).toThrow();
   });
+  it("preserves distinct occurrences when an end wall time precedes its start in the repeated hour", () => {
+    const start = resolveStayTime("2026-11-01T01:45", "America/New_York", "2026-11-01T05:45:00.000Z");
+    const end = resolveStayTime("2026-11-01T01:30", "America/New_York", "2026-11-01T06:30:00.000Z");
+    expect(Date.parse(end) - Date.parse(start)).toBe(45 * 60 * 1000);
+  });
 });

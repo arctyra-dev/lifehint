@@ -1,0 +1,3 @@
+import { notFound } from 'next/navigation';
+import HistoryDay from './history-day';
+export default async function HistoryDate({params,searchParams}:{params:Promise<{date:string}>;searchParams:Promise<Record<string,string|string[]|undefined>>}){const {date}=await params;const query=await searchParams;if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!Number.isFinite(Date.parse(date+'T12:00:00Z'))||new Date(date+'T12:00:00Z').toISOString().slice(0,10)!==date)notFound();const single=(key:string)=>typeof query[key]==='string'?query[key]:undefined;return <HistoryDay date={date} kind={single('kind')} from={single('from')} to={single('to')} source={single('source')}/>;}

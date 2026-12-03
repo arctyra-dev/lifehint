@@ -12,6 +12,17 @@ interface CreateBody {
   HostConfig?:{NetworkMode?:string;PublishAllPorts?:boolean;PortBindings?:Record<string,{HostIp?:string;HostPort?:string}[]>;[key:string]:unknown};
   [key:string]:unknown;
 }
+function isContainerCreate(req:IncomingMessage){
+  return req.method==='POST'&&/(?:^|\/)containers\/create(?:\?|$)/.test(req.url??'');
+}
+function safePath(req:IncomingMessage){
+  const path=(req.url??'').split('?',1)[0];
+  return path.startsWith('/')&&!/[\\%]/.test(path)&&!path.includes('//')&&!/(?:^|\/)\.{1,2}(?:\/|$)/.test(path);
+}
+function isUpgradeEndpoint(req:IncomingMessage){
+  const path=(req.url??'').split('?',1)[0];
+  return /^\/(?:v\d+\.\d+\/)?(?:exec\/[A-Za-z0-9_.-]+\/start|containers\/[A-Za-z0-9_.-]+\/attach)$/.test(path);
+}
 
 /** Docker Desktop can ignore bridge defaults. Explicitly bind each owned port
  * at creation time, before any container can listen. All other settings remain
@@ -62,7 +73,8 @@ export async function startWithLoopback(binary:string,args:string[],project:Loca
     if(body)remote.end(body);else req.pipe(remote);
   }
   const server=createServer((req,res)=>{
-    if(req.method!=='POST'||!/(?:^|\/)containers\/create(?:\?|$)/.test(req.url??'')){forward(req,res);return;}
+    if(!safePath(req)){res.writeHead(400);res.end();return;}
+    if(!isContainerCreate(req)){forward(req,res);return;}
     const chunks:Buffer[]=[];let size=0;
     req.on('data',(chunk:Buffer)=>{size+=chunk.length;if(size<=2*1024*1024)chunks.push(chunk);else req.destroy();});
     req.on('end',()=>{
@@ -78,15 +90,53 @@ export async function startWithLoopback(binary:string,args:string[],project:Loca
   server.on('connection',client=>{sockets.add(client);client.once('close',()=>sockets.delete(client));});
   // Docker attach/exec uses an HTTP connection upgrade during CLI bootstrap.
   server.on('upgrade',(req,client,head)=>{
+    // An upgrade must never bypass container creation checks. IncomingMessage
+    // decodes transfer coding, so forwarding its original header would corrupt
+    // the upstream framing; reject such handshakes instead.
+    if(!safePath(req)||!isUpgradeEndpoint(req)||req.headers['transfer-encoding']){
+      client.on('error',()=>{});req.on('error',()=>{});
+      client.end(`HTTP/1.1 ${isContainerCreate(req)?'403 Forbidden':'400 Bad Request'}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      return;
+    }
     const engine=createConnection(upstream);trackEngine(engine);
+    const close=()=>{client.destroy();engine.destroy();};
+    client.once('error',close);client.once('close',()=>engine.destroy());
+    let rejecting=false,tunneled=false;
+    engine.once('error',close);
+    // A normal readable EOF is already propagated by pipe(), which ends the
+    // client only after queued response bytes have drained. Abrupt closes still
+    // tear down the peer; a rejection must finish writing its 502 first.
+    engine.once('close',()=>{if(!rejecting&&(!tunneled||!engine.readableEnded))client.destroy();});
+    req.once('aborted',close);req.once('error',close);
+    let bodyDone=false,response:Buffer|undefined,buffer=Buffer.alloc(0);
+    const startTunnel=()=>{
+      if(!bodyDone||!response||engine.destroyed||client.destroyed)return;
+      const ready=response;response=undefined;tunneled=true;
+      const pipeResponse=()=>{if(!engine.destroyed&&!client.destroyed)engine.pipe(client);};
+      if(client.write(ready))pipeResponse();else client.once('drain',pipeResponse);
+      const pipeTail=()=>{if(!engine.destroyed&&!client.destroyed)client.pipe(engine);};
+      if(head.length&&!engine.write(head))engine.once('drain',pipeTail);else pipeTail();
+    };
+    const readResponse=(chunk:Buffer)=>{
+      buffer=Buffer.concat([buffer,chunk]);
+      const end=buffer.indexOf('\r\n\r\n');
+      if(end<0&&buffer.length<=65536)return;
+      engine.pause();engine.removeListener('data',readResponse);
+      if(end<0||end>65536||!/^HTTP\/1\.[01] 101(?: |\r\n)/.test(buffer.subarray(0,end+4).toString('latin1'))){
+        rejecting=true;engine.destroy();client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;
+      }
+      response=buffer;buffer=Buffer.alloc(0);startTunnel();
+    };
+    engine.on('data',readResponse);
     engine.once('connect',()=>{
-      // Forward the original HTTP handshake AND already-read body before
-      // waiting for the engine response. Exec start may include a JSON body.
-      engine.write(`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${req.rawHeaders.reduce((lines,value,index)=>index%2===0?`${lines}${value}: `:`${lines}${value}\r\n`,'')}\r\n`);
-      if(head.length)engine.write(head);
-      engine.pipe(client);client.pipe(engine);
+      const handshake=`${req.method} ${req.url} HTTP/${req.httpVersion}\r\n${req.rawHeaders.reduce((lines,value,index)=>index%2===0?`${lines}${value}: `:`${lines}${value}\r\n`,'')}\r\n`;
+      const pipeBody=()=>{
+        if(engine.destroyed||client.destroyed)return;
+        req.once('end',()=>{bodyDone=true;startTunnel();});
+        req.pipe(engine,{end:false});
+      };
+      if(engine.write(handshake))pipeBody();else engine.once('drain',pipeBody);
     });
-    client.once('close',()=>engine.destroy());engine.once('error',()=>client.destroy());
   });
   await new Promise<void>((resolve,reject)=>{server.once('error',reject);server.listen(socket,()=>{server.removeListener('error',reject);resolve();});});
   if(process.platform!=='win32')chmodSync(socket,0o600);

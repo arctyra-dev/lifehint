@@ -47,6 +47,27 @@ describe.skipIf(!url)("worker persisted binding",()=>{
     expect(entry).toMatchObject({energy:4,revision:2});
     const [item]=await db`select data from public.capture_items where user_id=${owner} and capture_id=${capture.id}`;expect(item.data.status).toBe("draft");vi.unstubAllGlobals();
   });
+  it("keeps explicit draft-mode extraction unpersisted even when auto-log is enabled",async()=>{
+    const db=getDb();const date="2026-10-05";
+    const [profile]=await db`select auto_log from public.profiles where user_id=${owner}`;expect(profile.auto_log).toBe(true);
+    const [capture]=await db`insert into public.captures(user_id,date,kind,mode,base_revision,request_id,transcript) values(${owner},${date},'day','draft',0,${crypto.randomUUID()},'Syntetisk energi 3') returning id`;
+    vi.stubGlobal("fetch",async()=>Response.json({status:"completed",usage:{input_tokens:100,output_tokens:100},output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({items:[{type:"energy",date,kind:"day",label:"Energi",code:null,value:3,severity:null,unit:null,evidence:"energi 3",negated:false,uncertain:false,dateExplicit:true,kindExplicit:true,clarification:null}]})}]}]}));
+    try{
+      const job=await claimed("capture",{captureId:capture.id});await handleJob(job,new AbortController().signal);await complete(job);
+      expect(await db`select id from public.daily_entries where user_id=${owner} and date=${date} and kind='day'`).toHaveLength(0);
+      const items=await db`select data from public.capture_items where user_id=${owner} and capture_id=${capture.id}`;expect(items).toHaveLength(1);expect(items[0].data).toMatchObject({type:"energy",value:3,status:"draft"});
+    }finally{vi.unstubAllGlobals();}
+  });
+  it("maps a night capture rating into quality while keeping daytime energy unknown",async()=>{
+    const db=getDb();const date="2026-10-06";
+    const [capture]=await db`insert into public.captures(user_id,date,kind,mode,base_revision,request_id,transcript) values(${owner},${date},'night','auto',0,${crypto.randomUUID()},'Syntetisk energi 3 for natten') returning id`;
+    vi.stubGlobal("fetch",async()=>Response.json({status:"completed",usage:{input_tokens:100,output_tokens:100},output:[{type:"message",content:[{type:"output_text",text:JSON.stringify({items:[{type:"energy",date,kind:"night",label:"Nattvurdering",code:null,value:3,severity:null,unit:null,evidence:"energi 3",negated:false,uncertain:false,dateExplicit:true,kindExplicit:true,clarification:null}]})}]}]}));
+    try{
+      const job=await claimed("capture",{captureId:capture.id});await handleJob(job,new AbortController().signal);await complete(job);
+      const [entry]=await db`select quality,energy from public.daily_entries where user_id=${owner} and date=${date} and kind='night'`;expect(entry).toMatchObject({quality:3,energy:null});
+      const [item]=await db`select data from public.capture_items where user_id=${owner} and capture_id=${capture.id}`;expect(item.data.status).toBe("saved");
+    }finally{vi.unstubAllGlobals();}
+  });
   it("replays normalized imports without duplicate values, provenance or changed known-at",async()=>{
     const db=getDb();const job=await claimed("worker_test",{});
     const result:NormalizedSyncResult={metrics:[{code:"steps",label:"Skritt",value:1234,unit:"steps",date:"2026-10-03",source:{provider:"garmin",externalId:"synthetic:summary",knownAt:"2026-10-03T10:00:00Z"}}],sleepSessions:[],activities:[],rawRecords:[{kind:"summary",externalId:"synthetic:summary",localDate:"2026-10-03",payload:{steps:1234}}],warnings:[]};
@@ -90,6 +111,29 @@ describe.skipIf(!url)("worker persisted binding",()=>{
     for(let n=0;n<2;n++){const job=await claimed("sync_weather",{date});await handleJob(job,new AbortController().signal);await complete(job);}
     const snapshots=await db`select * from public.weather_snapshots where user_id=${owner} and date=${date}`;
     expect(snapshots).toHaveLength(1);expect(snapshots[0].place_version_id).toBe(version.id);expect(snapshots[0].data).toMatchObject({type:"forecast",source:"met",temperature:12,placeName:"Syntetisk værsted"});expect(snapshots[0].data.coverage).toBeLessThan(0.05);expect(calls).toBe(1);vi.unstubAllGlobals();
+  });
+  it("persists separate daily stay summaries and repeated observed retrieval does not create versions",async()=>{
+    const db=getDb(),previousClient=process.env.FROST_CLIENT_ID;process.env.FROST_CLIENT_ID="synthetic-frost-client";
+    for(const [name,start,end] of [["A","2026-10-12T00:00:00Z","2026-10-12T12:00:00Z"],["B","2026-10-12T12:00:00Z","2026-10-12T22:00:00Z"]]){
+      const [place]=await db`insert into public.places(user_id,name,latitude,longitude,time_zone) values(${owner},${`Synthetic daily ${name}`},1,2,'Europe/Oslo') returning id`;
+      const [version]=await db`insert into public.place_versions(user_id,place_id,version,data) values(${owner},${place.id},1,${db.json({name:`Synthetic daily ${name}`,latitude:1,longitude:2,timeZone:"Europe/Oslo"})}) returning id`;
+      await db`insert into public.stays(user_id,place_id,place_version_id,start_at,end_at,kind,confirmed) values(${owner},${place.id},${version.id},${start},${end},'day',true)`;
+    }
+    vi.stubGlobal("fetch",async(input:RequestInfo|URL)=>{
+      const path=new URL(String(input)).pathname;
+      const data=path.includes('/sources/')?[{id:"SN_SYNTHETIC",name:"Synthetic station"}]:path==='/observations/v0.jsonld'?[11,12,13].map(hour=>({sourceId:"SN_SYNTHETIC:0",referenceTime:`2026-10-12T${hour}:00:00Z`,observations:[{elementId:"air_temperature",value:hour,unit:"degC"},{elementId:"sum(precipitation_amount PT1H)",value:1,unit:"mm"}]})):[];
+      return Response.json({data});
+    });
+    try {
+      for(let n=0;n<2;n++){const job=await claimed("sync_weather",{date:"2026-10-12",kind:"day"});await handleJob(job,new AbortController().signal);await complete(job);}
+      const rows=await db`select data from public.weather_snapshots where user_id=${owner} and date='2026-10-12'`;
+      expect(rows).toHaveLength(2);
+      const summary=rows[0].data.dailySummary;
+      expect(summary.version).toBe(1);expect(summary.segments).toHaveLength(2);
+      expect(summary.segments.map((s:{measured:{precipitationTotal:number}})=>s.measured.precipitationTotal).sort()).toEqual([1,2]);
+      expect(summary.segments.every((s:{forecast:unknown;measured:{meanAirPressure:unknown}})=>s.forecast===null&&s.measured.meanAirPressure===null)).toBe(true);
+      expect(rows[1].data.dailySummary).toEqual(summary);
+    } finally {vi.unstubAllGlobals();if(previousClient===undefined)delete process.env.FROST_CLIENT_ID;else process.env.FROST_CLIENT_ID=previousClient;}
   });
   it("maps an evening arrival to the following measured night and preserves the full confirmed stay weather window",async()=>{
     const db=getDb();const previousClient=process.env.FROST_CLIENT_ID;process.env.FROST_CLIENT_ID="synthetic-frost-client";

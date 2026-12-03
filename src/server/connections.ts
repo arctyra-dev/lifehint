@@ -1,4 +1,6 @@
 import "server-only";
+import { eraseGarminWorkoutReferencesTx } from "./workouts";
+import {eraseGarminExecutionReferencesTx} from './workout-executions';
 import { testGarminKey } from "@/integrations/garmin";
 import { getDb } from "./db";
 import { connectionView } from "./repository";
@@ -28,6 +30,8 @@ export async function disconnectGarmin(userId:string,deleteData:boolean){
     const jobs=await tx`update private.jobs set status='cancelled',payload='{}',updated_at=now() where user_id=${userId} and provider='garmin' and status in ('queued','running') returning message_id`;
     for(const job of jobs)if(job.message_id)await tx`select pgmq.delete('lifehint_jobs'::text,${job.message_id}::bigint)`;
     if(deleteData){
+      await eraseGarminExecutionReferencesTx(tx,userId);
+      await eraseGarminWorkoutReferencesTx(tx,userId);
       for(const table of ["daily_metrics","sleep_sessions","activities","raw_records","clinical_records","import_runs"])await tx`delete from ${tx("public."+table)} where user_id=${userId} and source_provider='garmin'`;
       await tx`delete from public.source_revisions where user_id=${userId} and (before_record->>'source_provider'='garmin' or after_record->>'source_provider'='garmin')`;
       // Derived snapshots can embed source values; removing them prevents a hidden copy after source erasure.

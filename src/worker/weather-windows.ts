@@ -30,3 +30,9 @@ export function stayWeatherWindow(date:string,kind:EntryKind,timeZone:string,sta
   const endAt=new Date(Math.min(stayEnd,Date.parse(envelope.endAt))).toISOString();
   return startAt<endAt?{window:{startAt,endAt},sleepWindow:measured}:null;
 }
+
+/** Daily display can describe each confirmed portion of a day without claiming a full-day stay. */
+export function dayStayWeatherWindow(date:string,timeZone:string,stay:{startAt:string;endAt:string|null}):TimeWindow|null {
+  const day=localDayWindow(date,timeZone),start=Math.max(Date.parse(day.startAt),Date.parse(stay.startAt)),end=Math.min(Date.parse(day.endAt),stay.endAt?Date.parse(stay.endAt):Infinity);
+  return Number.isFinite(start)&&Number.isFinite(end)&&end>start?{startAt:new Date(start).toISOString(),endAt:new Date(end).toISOString()}:null;
+}

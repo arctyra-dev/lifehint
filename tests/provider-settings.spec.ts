@@ -20,6 +20,7 @@ test('failed Garmin connection retains the masked input for a retry and clears i
     await route.fulfill({json:{data}});
   });
   await page.goto('/me');
+  await expect(page).toHaveURL(/\/settings$/);
   const input=page.getByLabel('Personlig API-nøkkel',{exact:true});
   await input.fill('synthetic-personal-key');
   await expect(input).toHaveAttribute('type','password');

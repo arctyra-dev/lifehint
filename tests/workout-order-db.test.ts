@@ -1,0 +1,82 @@
+import { createHash } from "node:crypto";
+import { afterAll,beforeAll,describe,expect,it,vi } from "vitest";
+vi.mock("server-only",()=>({}));
+import { assertTestDatabase } from "../scripts/local";
+import { getDb } from "../src/server/db";
+import { createWorkoutTemplate,getWorkoutTemplate,listWorkoutTemplates,setWorkoutExerciseOrder,createWorkoutProgram,setWorkoutTemplateProgram,archiveWorkoutTemplate,setActivityWorkout } from "../src/server/workouts";
+import { exportAccount } from "../src/server/account";
+import { reconciliationDataHash } from "../src/lib/reconciliation-hash";
+
+const target=process.env.LIFEHINT_TEST_DATABASE_URL;
+if(target)assertTestDatabase(target);
+const owner=crypto.randomUUID(),other=crypto.randomUUID(),request=()=>crypto.randomUUID();
+const input=()=>({name:"Syntetisk rekkefølge",exercises:[{name:"Syntetisk A",description:"Original tekst",sets:3},{name:"Syntetisk B",description:""},{name:"Syntetisk C",description:""}],requestId:request()});
+beforeAll(async()=>{if(!target)return;process.env.DATABASE_URL=target;const db=getDb();for(const id of [owner,other]){await db`insert into auth.users(id,aud,role,email) values(${id},'authenticated','authenticated',${id+'@synthetic.test'})`;await db`insert into public.profiles(user_id,is_demo) values(${id},true)`;}});
+afterAll(async()=>{if(target){const db=getDb();await db`delete from auth.users where id in (${owner},${other})`;await db.end();}});
+
+describe.skipIf(!target)("synthetic workout order in isolated LifeHint DB",()=>{
+  it("persists order, audits once and returns current state on late retries",async()=>{
+    const created=await createWorkoutTemplate(owner,input());
+    const first={exerciseOrder:[2,0,1],expectedRevision:1,requestId:request()};
+    const changed=await setWorkoutExerciseOrder(owner,created.id,first);
+    expect(changed).toMatchObject({exerciseOrder:[2,0,1],revision:2,exercises:created.exercises});
+    expect(changed.knownAt).not.toBe(created.knownAt);
+    expect(await setWorkoutExerciseOrder(owner,created.id,first)).toEqual(changed);
+    const second=await setWorkoutExerciseOrder(owner,created.id,{exerciseOrder:[1,2,0],expectedRevision:2,requestId:request()});
+    expect(await setWorkoutExerciseOrder(owner,created.id,first)).toEqual(second);
+    expect((await getWorkoutTemplate(owner,created.id)).template.exerciseOrder).toEqual([1,2,0]);
+    expect((await listWorkoutTemplates(owner)).find(t=>t.id===created.id)?.exerciseOrder).toEqual([1,2,0]);
+    const revisions=await getDb()`select before_record,after_record from public.source_revisions where user_id=${owner} and record_table='workout_templates' and record_id=${created.id} order by known_at`;
+    expect(revisions).toHaveLength(2);expect(revisions[0].before_record.current_version_id).toBe(created.versionId);expect(revisions[0].after_record.current_version_id).toBe(changed.versionId);
+    const [original]=await getDb()`select exercise_order,exercises from public.workout_templates where user_id=${owner} and id=${created.id}`;
+    expect(original.exercise_order).toBeNull();expect(original.exercises).toEqual(created.exercises);
+    const exported=await exportAccount(owner);
+    const snapshots=exported.workout_versions as {id:string;exercise_order:number[]}[];
+    expect(snapshots.find(v=>v.id===second.versionId)?.exercise_order).toEqual([1,2,0]);
+    expect((await getWorkoutTemplate(owner,created.id,{version:changed.versionId})).template.exerciseOrder).toEqual([2,0,1]);
+  });
+  it("checks owner, stale revision, request conflicts and actual exercise count",async()=>{
+    const created=await createWorkoutTemplate(owner,input()),change={exerciseOrder:[2,1,0],expectedRevision:1,requestId:request()};
+    await expect(setWorkoutExerciseOrder(other,created.id,change)).rejects.toMatchObject({status:404});
+    await expect(setWorkoutExerciseOrder(owner,created.id,{...change,exerciseOrder:[0,1]})).rejects.toMatchObject({status:400,code:'INVALID_EXERCISE_ORDER'});
+    expect(await setWorkoutExerciseOrder(owner,created.id,change)).toMatchObject({revision:2});
+    await expect(setWorkoutExerciseOrder(owner,created.id,{...change,exerciseOrder:[1,2,0]})).rejects.toMatchObject({status:409,code:'REQUEST_CONFLICT'});
+    await expect(setWorkoutExerciseOrder(owner,created.id,{...change,requestId:request()})).rejects.toMatchObject({status:409,code:'REVISION_CONFLICT'});
+    const races=await Promise.allSettled([[1,0,2],[0,2,1]].map(exerciseOrder=>setWorkoutExerciseOrder(owner,created.id,{exerciseOrder,expectedRevision:2,requestId:request()})));
+    expect(races.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(races.find(r=>r.status==='rejected')).toMatchObject({reason:{status:409}});
+  });
+  it("canonicalizes identity without rewriting legacy content, fingerprints or independent organization",async()=>{
+    const source=input(),created=await createWorkoutTemplate(owner,source),db=getDb();
+    expect(created).not.toHaveProperty('exerciseOrder');
+    expect(await setWorkoutExerciseOrder(owner,created.id,{exerciseOrder:[0,1,2],expectedRevision:1,requestId:request()})).toEqual(created);
+    const [before]=await db`select * from public.workout_templates where id=${created.id}`;
+    const hash=reconciliationDataHash({name:before.name,exercises:before.exercises});
+    const p=await createWorkoutProgram(owner,{name:'Syntetisk ordensgruppe',requestId:request()});
+    await setWorkoutTemplateProgram(owner,created.id,{programId:p.id,expectedRevision:1,requestId:request()});
+    const [activity]=await db`insert into public.activities(user_id,start_at,name,type,duration_seconds,source,source_provider,external_id,local_time_zone) values(${owner},'2026-10-01T10:00:00Z','Syntetisk ordensaktivitet','strength_training',600,'{"provider":"garmin"}','garmin',${request()},'Europe/Oslo') returning id`;
+    await setActivityWorkout(owner,activity.id,{templateId:created.id,expectedRevision:0,requestId:request()});
+    const links=await db`select * from public.activity_workout_links where user_id=${owner}`;
+    await setWorkoutExerciseOrder(owner,created.id,{exerciseOrder:[2,1,0],expectedRevision:2,requestId:request()});
+    const restored=await setWorkoutExerciseOrder(owner,created.id,{exerciseOrder:[0,1,2],expectedRevision:3,requestId:request()});
+    expect(restored).not.toHaveProperty('exerciseOrder');expect(restored).toMatchObject({programId:p.id,executionCount:1,revision:4});
+    await archiveWorkoutTemplate(owner,created.id,{archived:true,expectedRevision:4,requestId:request()});
+    const [after]=await db`select * from public.workout_templates where id=${created.id}`;
+    expect(after.exercise_order).toBeNull();expect(reconciliationDataHash({name:after.name,exercises:after.exercises})).toBe(hash);
+    expect(after.format).toEqual(before.format);expect(after.created_at).toEqual(before.created_at);
+    expect(await db`select * from public.activity_workout_links where user_id=${owner}`).toEqual(links);
+    const [receipt]=await db`select result from private.request_receipts where user_id=${owner} and request_id=${source.requestId}`;
+    expect(receipt.result.fingerprint).toBe(createHash('sha256').update(JSON.stringify(source)).digest('hex'));
+    expect((await createWorkoutTemplate(owner,source)).exercises).toEqual(source.exercises);
+  });
+  it("rejects invalid DB permutations and retains immutable content and RLS guards",async()=>{
+    const created=await createWorkoutTemplate(owner,input()),db=getDb();
+    for(const order of [[],[0,1],[1,1,0],[0,1,3],[-1,1,2],[0,null,2]])await expect(db`update public.workout_templates set exercise_order=${order}::integer[] where id=${created.id}`).rejects.toMatchObject({code:'23514'});
+    await expect(db`update public.workout_templates set name='Changed',exercise_order='{2,1,0}' where id=${created.id}`).rejects.toMatchObject({code:'42501'});
+    await expect(db`update public.workout_templates set exercises='[{"name":"Changed"}]' where id=${created.id}`).rejects.toMatchObject({code:'42501'});
+    await expect(db`update public.workout_templates set format='{"type":"standard"}' where id=${created.id}`).rejects.toMatchObject({code:'42501'});
+    await expect(db`update public.workout_templates set user_id=${other} where id=${created.id}`).rejects.toMatchObject({code:'42501'});
+    const session=request();await db`insert into auth.sessions(id,user_id) values(${session},${owner})`;
+    await expect(db.begin(async tx=>{await tx`set local role authenticated`;await tx`select set_config('request.jwt.claims',${JSON.stringify({sub:owner,role:'authenticated',aal:'aal2',session_id:session})},true)`;return tx`update public.workout_templates set exercise_order='{2,1,0}' where id=${created.id}`;})).rejects.toMatchObject({code:'42501'});
+    expect((await getWorkoutTemplate(owner,created.id)).template.revision).toBe(1);
+  });
+});

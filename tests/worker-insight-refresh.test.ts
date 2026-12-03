@@ -29,6 +29,14 @@ describe.skipIf(!testUrl)("historical insight replacement",()=>{
     await saveEntry(owner,{...input,energy:2,expectedRevision:2,requestId:crypto.randomUUID()},"Europe/Oslo");
     expect(await db`select id from private.jobs where user_id=${owner} and kind='insights' and payload->>'date'='2026-10-20' and status='queued'`).toHaveLength(1);
   });
+  it("does not create versions when an explicit refresh has unchanged inputs",async()=>{
+    const db=getDb();const date="2026-10-23";await db`insert into public.daily_entries(user_id,date,kind,energy) values(${owner},${date},'day',3)`;
+    const first=await enqueueJob(owner,"insights",{date});const firstJob=await leaseOwnJob(first.id);await handleJob(firstJob,new AbortController().signal);await completeJob(firstJob);
+    const before=await db`select id,version,known_at from public.insight_snapshots where user_id=${owner} and date=${date} order by id`;
+    expect(before.length).toBeGreaterThan(0);
+    const again=await enqueueJob(owner,"insights",{date});const job=await leaseOwnJob(again.id);await handleJob(job,new AbortController().signal);await completeJob(job);
+    expect(await db`select id,version,known_at from public.insight_snapshots where user_id=${owner} and date=${date} order by id`).toEqual(before);
+  });
   it("coalesces running computation but schedules a successor after its final hash check",async()=>{
     const db=getDb();const initial=await enqueueJob(owner,"insights",{date:"2026-10-22"});const running=await leaseOwnJob(initial.id);
     const input={date:"2026-10-22",kind:"day" as const,energy:3,note:"Syntetisk samtidighet",factors:[],symptoms:[],rememberedLater:false,requestId:crypto.randomUUID()};

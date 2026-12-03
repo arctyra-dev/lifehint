@@ -90,7 +90,7 @@ export async function createStayWithWeatherJobs(userId:string,input:StayInput,no
     if(!profile.is_demo&&input.confirmed&&input.endAt&&Date.parse(input.endAt)<=now.getTime()&&hasCoordinates(version.data)){
       for(const date of dates)await enqueueDateTx(tx,userId,date,profile.time_zone,profile.account_generation,now);
     }
-    return {id:stay.id,...input,startAt:timestamp(input.startAt),endAt:input.endAt?timestamp(input.endAt):null};
+    return {id:stay.id,...input,placeVersionId:version.id,timeZone:version.data.timeZone,startAt:timestamp(input.startAt),endAt:input.endAt?timestamp(input.endAt):null};
   }) as Stay;
 }
 

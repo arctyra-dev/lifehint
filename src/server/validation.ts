@@ -4,9 +4,12 @@ export class HttpError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 export const uuid = z.string().uuid();
-export function assertLocalDate(date: string, timeZone: string, now = new Date()) {
+export function assertCalendarDate(date: string) {
   const parsed=new Date(`${date}T12:00:00Z`);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) throw new HttpError(400, "INVALID_DATE", "Ugyldig dato.");
+}
+export function assertLocalDate(date: string, timeZone: string, now = new Date()) {
+  assertCalendarDate(date);
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
   if (date > today) throw new HttpError(400, "FUTURE_DATE", "En fullført dag eller natt kan ikke ligge frem i tid.");
 }

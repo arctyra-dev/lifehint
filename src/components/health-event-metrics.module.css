@@ -1,0 +1,19 @@
+.container { min-width: 0; border-top: 1px solid var(--border); padding-top: 1rem; }
+.container > summary { font-weight: 600; cursor: pointer; }
+.content { display: flex; flex-direction: column; gap: .75rem; min-width: 0; }
+.container > .content { margin-top: .875rem; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; min-width: 0; }
+.metric { display: flex; flex-direction: column; min-width: 0; gap: .5rem; padding: .875rem; border: 1px solid var(--border); border-radius: .75rem; background: var(--background); }
+.metricHeading { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; overflow-wrap: anywhere; }
+.metricHeading h5 { font-size: .9375rem; font-weight: 600; }
+.metricHeading span { color: var(--muted-foreground); font-size: .75rem; }
+.chart { height: 11rem; min-width: 0; width: 100%; aspect-ratio: auto; }
+.values { font-size: .8125rem; min-width: 0; }
+.values summary { cursor: pointer; }
+.tableScroll { overflow: auto; max-height: 18rem; margin-top: .5rem; }
+.tableScroll table { width: 100%; border-collapse: collapse; }
+.tableScroll th, .tableScroll td { text-align: left; padding: .5rem .25rem; font-weight: normal; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+.tableScroll thead th { font-weight: 600; }
+.tableScroll td { font-variant-numeric: tabular-nums; }
+.paging { display: flex; flex-wrap: wrap; gap: .5rem; }
+@media (min-width: 60rem) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
