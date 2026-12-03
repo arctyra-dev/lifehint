@@ -72,7 +72,7 @@ test('an empty night keeps its suggested sleep default after a new daytime defau
  await night.getByRole('radio',{name:'3 av 5',exact:true}).click();await expect.poll(()=>savedInputs.find(input=>input.kind==='night')?.sleepingArrangement).toBe('shared_bed');
 });
 
-test("factor badges flow across the section and distinguish details without persistent save chrome", async ({ page }) => {
+test("factor badges flow across the section, distinguish details and retain inline save feedback", async ({ page }) => {
   const {savedInputs}=await setup(page,[{code:"one",label:"Syntetisk A",value:true},{code:"two",label:"Syntetisk B",value:true},{code:"three",label:"Syntetisk C",value:true},{code:"detail",label:"Syntetisk detaljfaktor",value:"En separat detaljlinje"}]);
   const night=page.locator("#night");
   await page.setViewportSize({width:1555,height:1100});
@@ -90,11 +90,12 @@ test("factor badges flow across the section and distinguish details without pers
   await expect(night.locator(".journal-undo")).toHaveCount(0);
   await expect(night.getByText(/Sist endret/)).toHaveCount(0);
   await expect(night.getByText(/Valg lagres automatisk/)).toHaveCount(0);
-  await expect(night.locator('p.subtle[role="status"]')).toHaveCount(0);
+  const status = night.getByRole("status");
+  await expect(status).toHaveText("Lagret");
   await night.getByRole("radio",{name:"3 av 5",exact:true}).click();
   await expect.poll(()=>savedInputs.length).toBe(1);
-  await expect(page.getByText("Natten er lagret.",{exact:true})).toBeVisible();
-  await expect(night.locator('p.subtle[role="status"]')).toHaveCount(0);
+  expect(savedInputs[0]).toMatchObject({ kind: "night", quality: 3 });
+  await expect(status).toHaveText("Lagret");
   for(const theme of ["light","dark","system"]){
     await page.evaluate(value=>localStorage.setItem("theme",value),theme);await page.emulateMedia({colorScheme:theme==="light"?"light":"dark"});await page.reload();
     for(const width of [390,1555]){
