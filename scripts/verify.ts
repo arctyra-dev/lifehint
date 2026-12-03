@@ -7,7 +7,14 @@ function check(label: string, entry: string, args: string[] = []) {
   console.log(`Checking ${label}…`);
   const result = spawnSync(process.execPath, [resolve("node_modules", entry), ...args], {
     stdio: "inherit", windowsHide: true,
-    env: { ...process.env, LIFEHINT_TEST_DATABASE_URL: TEST_DATABASE_URL },
+    env: {
+      ...process.env,
+      DATABASE_URL: TEST_DATABASE_URL,
+      LIFEHINT_TEST_DATABASE_URL: TEST_DATABASE_URL,
+      FROST_CLIENT_ID: "",
+      OPENAI_API_KEY: "",
+      MAPBOX_ACCESS_TOKEN: "",
+    },
   });
   if (result.error || result.status !== 0) throw new Error(`${label} failed.`);
 }

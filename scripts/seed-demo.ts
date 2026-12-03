@@ -7,7 +7,7 @@ import { loadLocalEnv } from "./env";
 import { assertTestDatabase } from "./local";
 
 export async function seedDemo(test = false) {
-  loadLocalEnv();
+  if (!test) loadLocalEnv();
   const testEnv = test ? JSON.parse(readFileSync(".local/test-env.json", "utf8")) as { databaseUrl: string; apiUrl: string; serviceKey: string } : null;
   const databaseUrl = testEnv?.databaseUrl ?? process.env.DATABASE_URL;
   const apiUrl = testEnv?.apiUrl ?? process.env.NEXT_PUBLIC_SUPABASE_URL;
