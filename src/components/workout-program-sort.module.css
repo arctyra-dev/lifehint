@@ -1,0 +1,7 @@
+.item { position: relative; min-width: 0; }
+.item[data-dragging] { z-index: 20; pointer-events: none; opacity: .85; }
+.item[data-drop-before]::before,.item[data-drop-after]::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: 2px; background: var(--primary); pointer-events: none; }
+.item[data-drop-before]::before { top: -15px; }
+.item[data-drop-after]::after { bottom: -15px; }
+.handle { cursor: grab; touch-action: none; }
+.handle:active { cursor: grabbing; }

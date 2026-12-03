@@ -29,9 +29,20 @@
 - Preserve source identity, units, observed time, local date/time zone, imported time and known-at time. Missing is not zero or no.
 - Day and night-to dates are distinct. Backfill and revisions are first-class and must invalidate affected calculations without rewriting what was known for old snapshots.
 - Legacy sleep durations use hours.minutes; sheet year is explicitly corrected to 2026 while preserving original text. Overnight HRV is distinct from the sheet's rolling HRV average, whose reference period remains unconfirmed.
+- User scope update 2026-10-23: speech UI and live transcription acceptance are deferred. The first draft uses the manual form and optional text interpretation with the same save/review rules. Keep audio foundations for later.
 - Voice may auto-save unambiguous ordinary journal facts with receipts/undo. Ambiguity remains a draft; medication doses, diagnoses and laboratory values require review.
 
 ## Verification
 - Run pnpm lint, pnpm typecheck, relevant tests and pnpm build. Verify rendered desktop/mobile screens and light/dark/system theme.
 - Review each bounded task and the integrated application. A passing build does not prove auth, RLS, jobs, integration calls or visual quality.
 - Do not mark the full goal complete until real Garmin, OpenAI, weather and both private imports have been verified. Missing credentials are outstanding work, not a reason to replace live acceptance with mocks.
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->

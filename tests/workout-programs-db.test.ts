@@ -1,0 +1,114 @@
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { assertTestDatabase } from "../scripts/local";
+import { getDb } from "../src/server/db";
+import { createWorkoutProgram, updateWorkoutProgram, listWorkoutPrograms, setWorkoutTemplateProgram, createWorkoutTemplate, archiveWorkoutTemplate, getWorkoutTemplate, listWorkoutTemplates, setActivityWorkout, getActivityWorkout } from "../src/server/workouts";
+import { exportAccount } from "../src/server/account";
+import { getDay } from "../src/server/repository";
+
+const target = process.env.LIFEHINT_TEST_DATABASE_URL;
+if (target) assertTestDatabase(target);
+const owner = crypto.randomUUID(), other = crypto.randomUUID();
+const request = () => crypto.randomUUID();
+const exercise = {name:"Syntetisk øvelse", description:"Behold 3 x fritekst", sets:3, repetitions:12, dropset:{drops:2,reductionPercent:20}};
+const templateInput = () => ({name:"Syntetisk økt",exercises:[exercise],requestId:request()});
+let activityId:string, secondId:string;
+beforeAll(async () => {
+  if (!target) return;
+  process.env.DATABASE_URL=target;
+  const db=getDb();
+  await db`insert into auth.users(id,aud,role,email) values(${owner},'authenticated','authenticated',${owner+'@synthetic.test'}),(${other},'authenticated','authenticated',${other+'@synthetic.test'})`;
+  await db`insert into public.profiles(user_id,is_demo) values(${owner},true),(${other},true)`;
+  const ids:string[]=[];
+  for(let i=0;i<2;i++){const [row]=await db`insert into public.activities(user_id,start_at,name,type,duration_seconds,source,source_provider,external_id,local_time_zone) values(${owner},'2026-10-01T10:00:00Z','Syntetisk programaktivitet','strength_training',1200,'{"provider":"garmin"}','garmin',${request()},'Europe/Oslo') returning id`;ids.push(row.id);}
+  [activityId,secondId]=ids;
+});
+afterAll(async()=>{if(target){const db=getDb();await db`delete from auth.users where id in (${owner},${other})`;await db.end();}});
+
+describe.skipIf(!target)("owner-safe workout programs in isolated LifeHint DB",()=>{
+  it("stores ordered per-step dropsets without changing units, unknown values or the catalogue",async()=>{
+    const dropset={steps:[{weightKg:20,repetitions:8},{weightKg:12.5,repetitions:6},{weightKg:0},{}]};
+    const input={name:'Syntetisk trinnvis dropsett',exercises:[{name:'Syntetisk trinnøvelse',description:'',dropset}],requestId:request()};
+    const created=await createWorkoutTemplate(owner,input);
+    expect((await getWorkoutTemplate(owner,created.id)).template.exercises[0].dropset).toEqual(dropset);
+    expect((await createWorkoutTemplate(owner,input)).id).toBe(created.id);
+    const exported=(await exportAccount(owner)).workout_templates as {id:string;exercises:unknown[]}[];
+    expect(exported.find(row=>row.id===created.id)?.exercises).toEqual(created.exercises);
+  });
+  it("creates and updates programs idempotently with revision conflicts and exports",async()=>{
+    const input={name:"Syntetisk program",requestId:request()}, program=await createWorkoutProgram(owner,input);
+    expect(await createWorkoutProgram(owner,input)).toEqual(program);
+    await expect(createWorkoutProgram(owner,{...input,name:"Annet"})).rejects.toMatchObject({status:409});
+    const rename={name:"Syntetisk nytt navn",expectedRevision:1,requestId:request()};
+    expect(await updateWorkoutProgram(owner,program.id,rename)).toMatchObject({name:rename.name,revision:2});
+    expect(await updateWorkoutProgram(owner,program.id,rename)).toMatchObject({revision:2});
+    await expect(updateWorkoutProgram(owner,program.id,{archived:true,expectedRevision:1,requestId:request()})).rejects.toMatchObject({status:409});
+    await expect(updateWorkoutProgram(other,program.id,{name:"Fremmed",expectedRevision:2,requestId:request()})).rejects.toMatchObject({status:404});
+    expect(await listWorkoutPrograms(other)).toEqual([]);
+    expect((await exportAccount(owner)).workout_programs).toEqual(expect.arrayContaining([expect.objectContaining({id:program.id,name:rename.name})]));
+    const history=await getDb()`select before_record,after_record from public.source_revisions where user_id=${owner} and record_table='workout_programs' and record_id=${program.id}`;
+    expect(history).toHaveLength(1);expect(history[0].before_record.name).toBe(input.name);
+  });
+  it("moves existing sessions without rewriting content and replays current membership",async()=>{
+    const a=await createWorkoutProgram(owner,{name:"Syntetisk A",requestId:request()}), b=await createWorkoutProgram(owner,{name:"Syntetisk B",requestId:request()});
+    const foreign=await createWorkoutProgram(other,{name:"Syntetisk fremmed",requestId:request()});
+    const template=await createWorkoutTemplate(owner,templateInput());
+    expect(template).toMatchObject({programId:null,programName:null,programArchived:false,exercises:[exercise]});
+    const first={programId:a.id,expectedRevision:1,requestId:request()};
+    expect(await setWorkoutTemplateProgram(owner,template.id,first)).toMatchObject({programId:a.id,revision:2});
+    expect(await setWorkoutTemplateProgram(owner,template.id,{programId:b.id,expectedRevision:2,requestId:request()})).toMatchObject({programId:b.id,revision:3});
+    expect(await setWorkoutTemplateProgram(owner,template.id,first)).toMatchObject({programId:b.id,revision:3});
+    await expect(setWorkoutTemplateProgram(owner,template.id,{programId:null,expectedRevision:2,requestId:request()})).rejects.toMatchObject({status:409});
+    await expect(setWorkoutTemplateProgram(owner,template.id,{programId:foreign.id,expectedRevision:3,requestId:request()})).rejects.toMatchObject({status:404});
+    const db=getDb();
+    await expect(db`update public.workout_templates set program_id=${foreign.id} where id=${template.id}`).rejects.toMatchObject({code:'23503'});
+    await expect(db`update public.workout_templates set name='Changed' where id=${template.id}`).rejects.toMatchObject({code:'42501'});
+    const result=(await getWorkoutTemplate(owner,template.id)).template;
+    expect(result.exercises).toEqual([exercise]);expect(result.createdAt).toBe(template.createdAt);
+    const revisions=await db`select before_record,after_record from public.source_revisions where user_id=${owner} and record_table='workout_templates' and record_id=${template.id} order by known_at`;
+    expect(revisions).toHaveLength(2);expect(revisions[0].before_record.exercises).toEqual(revisions[1].after_record.exercises);
+    const races=await Promise.allSettled([a.id,null].map(programId=>setWorkoutTemplateProgram(owner,template.id,{programId,expectedRevision:3,requestId:request()})));
+    expect(races.filter(r=>r.status==='fulfilled')).toHaveLength(1);expect(races.find(r=>r.status==='rejected')).toMatchObject({reason:{status:409}});
+  });
+  it("archives a program without changing child states, links or snapshots, then restores only active children",async()=>{
+    const program=await createWorkoutProgram(owner,{name:"Syntetisk arkiv",requestId:request()});
+    const active=await createWorkoutTemplate(owner,{...templateInput(),programId:program.id});
+    const archived=await createWorkoutTemplate(owner,{...templateInput(),programId:program.id});
+    await archiveWorkoutTemplate(owner,archived.id,{archived:true,expectedRevision:1,requestId:request()});
+    await setActivityWorkout(owner,activityId,{templateId:active.id,expectedRevision:0,requestId:request()});
+    const db=getDb(),before=await db`select id,name,exercises,revision,known_at,archived_at from public.workout_templates where program_id=${program.id} order by id`;
+    const links=await db`select * from public.activity_workout_links where user_id=${owner} and activity_id=${activityId}`;
+    await db`insert into public.insight_snapshots(user_id,date,data,input_version) values(${owner},'2026-10-01','{"title":"Syntetisk historikk","inputs":{"unknown":null}}','synthetic-program-test')`;
+    const snapshots=await db`select * from public.insight_snapshots where user_id=${owner}`;
+    await updateWorkoutProgram(owner,program.id,{archived:true,expectedRevision:1,requestId:request()});
+    expect(await db`select id,name,exercises,revision,known_at,archived_at from public.workout_templates where program_id=${program.id} order by id`).toEqual(before);
+    expect(await db`select * from public.activity_workout_links where user_id=${owner} and activity_id=${activityId}`).toEqual(links);
+    expect(await getActivityWorkout(owner,activityId)).toMatchObject({templateId:active.id,archived:true});
+    expect((await getDay(owner,'2026-10-01','day')).activities.find(a=>a.id===activityId)?.workout).toMatchObject({templateId:active.id,archived:true});
+    expect((await listWorkoutTemplates(owner)).find(t=>t.id===active.id)).toMatchObject({archived:false,programArchived:true,executionCount:1});
+    await expect(setActivityWorkout(owner,secondId,{templateId:active.id,expectedRevision:0,requestId:request()})).rejects.toMatchObject({status:400});
+    await expect(createWorkoutTemplate(owner,{...templateInput(),programId:program.id})).rejects.toMatchObject({status:400});
+    const ungrouped=await createWorkoutTemplate(owner,templateInput());
+    await expect(setWorkoutTemplateProgram(owner,ungrouped.id,{programId:program.id,expectedRevision:1,requestId:request()})).rejects.toMatchObject({status:400});
+    await expect(db`insert into public.activity_workout_links(user_id,activity_id,template_id,version_id,version_origin) values(${owner},${secondId},${active.id},${active.versionId},'selected')`).rejects.toMatchObject({code:'23514'});
+    await expect(db`update public.workout_templates set program_id=${program.id} where id=${ungrouped.id}`).rejects.toMatchObject({code:'23514'});
+    await expect(db`insert into public.workout_templates(user_id,name,exercises,program_id) values(${owner},'Syntetisk direkte','[{"name":"Syntetisk"}]',${program.id})`).rejects.toMatchObject({code:'23514'});
+    await updateWorkoutProgram(owner,program.id,{name:"Syntetisk gjenåpnet",archived:false,expectedRevision:2,requestId:request()});
+    expect((await getWorkoutTemplate(owner,active.id)).template).toMatchObject({archived:false,programArchived:false,programName:"Syntetisk gjenåpnet",revision:1,executionCount:1});
+    expect((await getWorkoutTemplate(owner,archived.id)).template).toMatchObject({archived:true,programArchived:false,revision:2});
+    expect(await db`select * from public.insight_snapshots where user_id=${owner}`).toEqual(snapshots);
+    await setActivityWorkout(owner,secondId,{templateId:active.id,expectedRevision:0,requestId:request()});
+    await expect(setActivityWorkout(owner,secondId,{templateId:archived.id,expectedRevision:1,requestId:request()})).rejects.toMatchObject({status:400});
+  });
+  it("enforces live-session owner reads, revokes browser writes and cascades account deletion",async()=>{
+    const program=await createWorkoutProgram(owner,{name:"Syntetisk RLS",requestId:request()});
+    const db=getDb(),session=request();await db`insert into auth.sessions(id,user_id) values(${session},${owner})`;
+    const browser=async(sub:string,sessionId:string,write=false)=>db.begin(async tx=>{await tx`set local role authenticated`;await tx`select set_config('request.jwt.claims',${JSON.stringify({sub,role:'authenticated',aal:'aal2',session_id:sessionId})},true)`;if(write)return tx`update public.workout_programs set name='Changed' where id=${program.id}`;return tx`select id from public.workout_programs where id=${program.id}`;});
+    expect(await browser(owner,session)).toHaveLength(1);expect(await browser(other,session)).toHaveLength(0);expect(await browser(owner,request())).toHaveLength(0);
+    await expect(browser(owner,session,true)).rejects.toMatchObject({code:'42501'});
+    await db.begin(async tx=>{await tx`set local role anon`;await expect(tx.savepoint(s=>s`select id from public.workout_programs`)).rejects.toMatchObject({code:'42501'});});
+    const temp=request();await db`insert into auth.users(id,aud,role,email) values(${temp},'authenticated','authenticated',${temp+'@synthetic.test'})`;await db`insert into public.profiles(user_id,is_demo) values(${temp},true)`;
+    const p=await createWorkoutProgram(temp,{name:"Syntetisk sletting",requestId:request()});await createWorkoutTemplate(temp,{...templateInput(),programId:p.id});
+    await db`delete from auth.users where id=${temp}`;expect(await db`select id from public.workout_programs where user_id=${temp}`).toHaveLength(0);expect(await db`select id from public.workout_templates where user_id=${temp}`).toHaveLength(0);
+  });
+});

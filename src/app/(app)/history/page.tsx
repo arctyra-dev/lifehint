@@ -1,0 +1,2 @@
+import HistoryClient from './history-client';
+export default async function History({searchParams}:{searchParams:Promise<Record<string,string|string[]|undefined>>}){const query=await searchParams;const single=(key:string)=>typeof query[key]==='string'?query[key]:undefined;return <HistoryClient initialDate={single('date')} initialKind={single('kind')} initialView={single('view')} initialFrom={single('from')} initialTo={single('to')} initialSource={single('source')}/>;}

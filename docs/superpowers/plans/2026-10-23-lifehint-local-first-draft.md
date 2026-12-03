@@ -2,7 +2,7 @@
 
 > Agentic workers: use subagent-driven-development or executing-plans, with the coordinator as the only user contact. All agents may use subagents. Never use Astra without explicit human permission. Read your assigned brief plus AGENTS.md; the coordinator owns this full plan.
 
-**Goal:** A complete locally runnable Norwegian LifeHint PWA with real auth, Garmin, weather, OpenAI voice, both private historical imports and explainable analytics.
+**Goal:** A complete locally runnable Norwegian LifeHint PWA with real auth, Garmin, weather, OpenAI text interpretation, both private historical imports and explainable analytics. Speech is deferred by the user as of 2026-10-23.
 **Architecture:** Next.js authenticated API and Supabase Auth/Postgres/Vault/Storage/Queues, with a local TypeScript worker and scheduler. No cloud deployment in this plan.
 **Tech Stack:** Next.js 16.4.2, React, TypeScript strict, Tailwind, shadcn/ui, Lucide, Supabase, Vitest and Playwright. Stable exact dependency versions and committed lockfile.
 **Spec:** docs/product-spec.md, implementing the approved v0.3 discussion and subsequent import/budget decisions.
@@ -22,60 +22,80 @@
 - Import hours.minutes, spreadsheet fractions and rolling/overnight HRV are not conflated.
 
 ### Task 0: Foundation and execution control
-- [ ] Persist specification/plan/rules, isolated feature branch and first commit.
-- [ ] Pin/install dependencies; set common contracts and shadcn primitives.
-- [ ] Configure local/test Supabase isolation, safe setup/stop/type commands, CI/local verification and durable progress ledger.
-- [ ] Start secure own-OpenAI-key selection and collect required external access through coordinator only.
-- [ ] Verify empty checkout setup and no impact on Voysa.
+- [x] Persist specification/plan/rules, isolated feature branch and first commit.
+- [x] Pin/install dependencies; set common contracts and shadcn primitives.
+- [x] Configure local/test Supabase isolation, safe setup/stop/type commands, CI/local verification and durable progress ledger.
+- [x] Secure own-OpenAI-key selection and local storage through the coordinator; Garmin and Frost privately configured and verified.
+- [x] Verify empty checkout setup and no impact on Voysa.
 
 ### Task 1: Data, auth and vertical API
-- [ ] Email OTP/allowlist/profile, sessions, optional TOTP and local admin recovery, recent identity for sensitive actions.
-- [ ] CLI-created migrations, all v0.3 data domains, RLS and same-owner references, private queues/Vault.
-- [ ] Typed API for day/night CRUD and revisions, places/stays, history/dashboard/profile, source status, export/delete and jobs.
-- [ ] Tests: anonymous/other-user/owner reassignment, foreign references, stale revisions, MFA, cancellation and data deletion.
-- [ ] Verify login → energy entry → reload and independent task review.
+- [x] Email OTP/allowlist/profile, sessions, optional TOTP and local admin recovery, recent identity for sensitive actions.
+- [x] CLI-created migrations, all v0.3 data domains, RLS and same-owner references, private queues/Vault.
+- [x] Typed API for day/night CRUD and revisions, places/stays, history/dashboard/profile, source status, export/delete and jobs.
+- [x] Tests: anonymous/other-user/owner reassignment, foreign references, stale revisions, MFA, cancellation and data deletion.
+- [x] Verify login → energy entry → reload and independent task review.
 
 ### Task 2: Product UI and manual recording
-- [ ] Responsive app shell: I dag, Historikk, Innsikt, Meg, Registrer.
-- [ ] System/light/dark theme, shadcn registry-first primitives, Lucide, accessible forms/errors/empty/loading states.
-- [ ] Day/night dates, calendar/I gar, energy, notes/factors/symptoms/events, receipts/edit/undo and concurrent edit handling.
-- [ ] Places/favorites/one-off/stays and imported health/profile/archive views.
-- [ ] Verify desktop/mobile and theme against accepted concept family; review the task.
+- [x] Responsive app shell: I dag, Historikk, Innsikt, Meg, Registrer.
+- [x] System/light/dark theme, shadcn registry-first primitives, Lucide, accessible forms/errors/empty/loading states.
+- [x] Day/night dates, calendar/I gar, energy, notes/factors/symptoms/events, receipts/edit/undo and concurrent edit handling.
+- [x] Places/favorites/one-off/stays and imported health/profile/archive views.
+- [x] Verify desktop/mobile and theme against accepted concept family; review the task.
 
 ### Task 3: Garmin, weather and worker pipeline
-- [ ] Personal token exchange, data-specific adapters and private normalized persistence.
-- [ ] Durable queue, worker scheduler, paging, cursors, retry/backoff, seven-day refresh, target 90-day backfill subject to actual API access.
-- [ ] MET/Frost adapters with source attribution, caching, historical/current type separation and coverage; places remain private.
-- [ ] Tests: retry/idempotency, token failure, job interruption, disconnect during import, missing weather and revised source data.
-- [ ] Coordinator verifies real Garmin and weather; no undocumented lifestyle endpoints; review the task.
+- [x] Personal token exchange, data-specific adapters and private normalized persistence.
+- [x] Durable queue, worker scheduler, paging, cursors, retry/backoff, seven-day refresh, target 90-day backfill subject to actual API access.
+- [x] MET/Frost adapters with source attribution, caching, historical/current type separation and coverage; places remain private.
+- [x] Tests: retry/idempotency, token failure, job interruption, disconnect during import, missing weather and revised source data.
+- [x] Coordinator verifies real Garmin and weather; no undocumented lifestyle endpoints; review the task.
 
 ### Task 4: Historical import
-- [ ] Private prototype and sheet exports, dry-run-first CLI import, owner mapping/import batches/source provenance and reconciliation report.
-- [ ] Prototype split into profile/goals/preferences/activities/conditions/regimens/labs/injuries/symptoms/archive.
-- [ ] Sheet year 2026 preserving original; hours.minutes duration; spreadsheet fractions separately; overnight HRV distinct from uncertain rolling average.
-- [ ] Conservative cross-source activity/night matching, explicit override > Garmin > comparable spreadsheet source; uncertain fields retained without guessing.
-- [ ] Verify both real imports and replay idempotency, source counts/values/units and review.
+- [x] Private prototype and sheet exports, dry-run-first CLI import, owner mapping/import batches/source provenance and reconciliation report.
+- [x] Prototype split into profile/goals/preferences/activities/conditions/regimens/labs/injuries/symptoms/archive.
+- [x] Sheet year 2026 preserving original; hours.minutes duration; spreadsheet fractions separately; overnight HRV distinct from uncertain rolling average.
+- [x] Conservative cross-source activity/night matching, explicit override > Garmin > comparable spreadsheet source; uncertain fields retained without guessing.
+- [x] Verify both real imports and replay idempotency, source counts/values/units and review.
 
 ### Task 5: Voice and OpenAI
-- [ ] Own securely saved key, consent, 90-second push-to-talk, typed capture, gpt-transcribe + gpt-5.6-terra Structured Outputs.
-- [ ] Validated auto-save/partial drafts/clarification/receipt/undo, no hallucinated scales/doses/diagnoses, date/negation checks.
-- [ ] USD10/month concurrency-safe reservations and usage, bounded inputs, no sensitive logs, store:false, audio deletion <=24h.
-- [ ] Tests: duplicate request, ambiguous date/location/night, negation, unavailable mic/model, budget and late response after edit/delete.
-- [ ] Verify real Norwegian transcription through actual persisted records; review.
+- [x] Own OpenAI key securely saved locally; live Norwegian technical-text extraction through the application adapter passed without health data or database writes.
+- [x] Own securely saved key, consent controls, typed capture and gpt-5.6-terra Structured Outputs. Speech recording is deferred by the user.
+- [x] Validated auto-save/partial drafts/clarification/receipt/undo, no hallucinated scales/doses/diagnoses, date/negation checks.
+- [x] USD10/month concurrency-safe reservations and usage, bounded inputs, no sensitive logs, store:false, audio deletion <=24h.
+- [x] Tests: duplicate request, ambiguous date/location/night, negation, unavailable mic/model, budget and late response after edit/delete.
+- [x] Verify real text interpretation through persisted records, budget settlement and undo on a disposable integration identity in the isolated test database; speech/transcription acceptance is deferred.
 
 ### Task 6: Analytics and integrated timeline
-- [ ] Backend calculations: previous 42-day median/variation, >=21 valid samples, coverage, trends and comparable context.
-- [ ] Versioned snapshots and dependency invalidation for revised/backfilled inputs.
-- [ ] OpenAI explanations of bounded computed data with verifiable facts/source references and template fallback.
-- [ ] History filters, per-unit chart panels/gaps and explanation drilldown; never disease prediction.
-- [ ] Tests: missing/no future data, baseline limits, reanalysis/known-at leakage, stale jobs and cached unchanged summaries; review.
+- [x] Backend calculations: previous 42-day median/variation, >=21 valid samples, coverage, trends and comparable context.
+- [x] Versioned snapshots and dependency invalidation for revised/backfilled inputs.
+- [x] OpenAI explanations of bounded computed data with verifiable facts/source references and template fallback.
+- [x] History filters, per-unit chart panels/gaps and explanation drilldown; never disease prediction.
+- [x] Tests: missing/no future data, baseline limits, reanalysis/known-at leakage, stale jobs and cached unchanged summaries; review.
 
 ### Task 7: PWA, privacy and local handoff
-- [ ] Manifest/icons/static-only worker/install/update flow, export/disconnect/delete including raw/revisions/AI traces.
-- [ ] Full test/build/lint/type and browser desktop/mobile/theme checks; independent integrated review.
-- [ ] Real Garmin, OpenAI, weather and both imports documented privately; synthetic demo needs no provider keys.
-- [ ] README startup/stop/restart/recovery, technical job/provider status and known actual source limitations.
-- [ ] Final requirement-by-requirement audit. Goal complete only if every required acceptance item is proven.
+- [x] Manifest/icons/static-only worker/install/update flow, export/disconnect/delete including raw/revisions/AI traces.
+- [x] Full test/build/lint/type and browser desktop/mobile/theme checks; independent integrated review.
+- [x] Real Garmin, OpenAI, weather and both imports documented privately; synthetic demo needs no provider keys.
+- [x] README startup/stop/restart/recovery, technical job/provider status and known actual source limitations.
+- [x] Final requirement-by-requirement audit. All required acceptance items for the local draft are proven; speech remains explicitly deferred.
 
 ## Execution defaults
 Local Node worker replaces cloud Cron/Edge transport for this draft. Local mail inbox replaces production SMTP. Demo/test users isolated from private real-user records; independent fixtures never call live providers. No push/deploy/domain purchase in this plan. Missing external credentials are blocked acceptance items while independent implementation proceeds.
+
+## Verification checkpoint, 2026-10-23
+
+Local checks pass with 165 unit/database tests, 23 browser tests, lint, TypeScript and the refreshed production build. Browser acceptance includes actual local email OTP, TOTP enforcement, journal revisions/undo, exported file contents and full synthetic account deletion with late-worker rejection. It also verifies system-theme changes, explicit theme persistence, masked Garmin-key retry, a real waiting-worker/controller transition preserving unsaved fields, and Chromium manifest installability. Desktop/mobile render review and integrated independent code review completed. Both private imports and replay/value/unit reconciliation were verified separately; source reports remain private. Native OS installation is a user/device handoff, not an automated acceptance claim.
+
+Clean checkout verification passed using committed files without private inputs: frozen dependency installation, type generation/check, production build and the documented local setup against the preserved LifeHint backend. Actual Docker publications are explicitly bound to 127.0.0.1 and checked after startup; the network-default workaround alone proved insufficient on Docker Desktop. Both LifeHint stacks were corrected without changing Voysa containers.
+
+Real Garmin Personal acceptance passed through the app, Vault and ordinary worker pipeline: full 90-day initial import, activities and subsequent seven-day refresh. Source values, units, sleep times/stages, activities and provenance were reconciled against the stored API responses; the refresh preserved record counts and source identities. Garmin rate-limit backoff was exercised and respected. Token exchange now follows Garmin's bare-JWT response, and weight import uses the documented range envelope without importing neighboring-day context.
+
+Real MET retrieval and Frost historical weather passed. A user-confirmed historical stay produced observations through the normal worker, database and day view; repeated retrieval preserved the snapshot count. Observation bounds and attribution are retained. Missing cloud cover remains unknown, and temporal coverage counts occupied hourly slots independently of station/sample density.
+
+The own OpenAI key is securely configured locally. Live Norwegian technical-text extraction, worker persistence, budget settlement and undo passed on a disposable integration identity in the isolated test database, without personal health data. Speech is deferred by the user. All required live integrations and both private imports are now verified for the first local draft.
+
+## Refinement pass, 2026-10-23
+
+- [x] Remove recording controls from the current draft; keep optional text interpretation and existing manual day/night registration.
+- [x] Review existing Norwegian copy across registration, overview, history, insights and settings. Use plain language, specific actions and honest empty/error states.
+- [x] Resolve verified usability defects encountered in these flows without changing the product architecture.
+- [x] Verify relevant interactions, desktop/mobile themes, full local checks and an independent review before the joint product walkthrough.

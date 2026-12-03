@@ -1,0 +1,24 @@
+import type { ClinicalRecord, SourceKind } from '@/contracts';
+
+export interface SourceVersion { revision:number; knownAt:string; record:ClinicalRecord }
+type Props = {state:'loading'} | {state:'error'} | {state:'ready';record:ClinicalRecord;history:SourceVersion[]};
+// Only documented clinical fields are shown. Unknown keys and nested objects may contain identifiers or credentials.
+const labels:Record<string,string>={name:'Navn',title:'Tittel',description:'Beskrivelse',notes:'Notat',note:'Notat',severity:'Alvorlighetsgrad',frequency:'Hyppighet',intake_time:'Inntakstid',started_on:'Startdato',stopped_on:'Sluttdato',date:'Dato',value:'Verdi',unit:'Enhet',operator:'Sammenligningstegn',dose:'Dose',preference:'Preferanse',priority:'Prioritet',dose_value:'Opprinnelig dose',dose_unit:'Opprinnelig doseenhet',onset_date:'Opprinnelig debutdato',start_date:'Opprinnelig startdato',recovery_date:'Opprinnelig tilfriskningsdato',condition:'Tilstand',item:'Opplysning',tag:'Betegnelse',illness_type:'Sykdomstype',sport:'Idrett',exercise_name:'Øvelse'};
+const providers:Record<SourceKind,string>={manual:'Egenregistrert',garmin:'Garmin',sheet:'Søvnhistorikk',prototype:'Importert',demo:'Syntetisk demo',met:'MET',frost:'Frost'};
+function fields(record:ClinicalRecord){
+ const original=record.details?.original;
+ if(!original||typeof original!=='object'||Array.isArray(original))return [];
+ return Object.entries(original).flatMap(([key,value])=>Object.hasOwn(labels,key)&&(typeof value==='string'||typeof value==='number')?[{key,label:labels[key],value:String(value)}]:[]);
+}
+function SourceFields({record}:{record:ClinicalRecord}){const values=fields(record);const original=record.details?.original;const hidden=original!==null&&original!==undefined&&(typeof original!=="object"||Array.isArray(original)||Object.entries(original).some(([key,value])=>value!==null&&value!==undefined&&(!Object.hasOwn(labels,key)||(typeof value!=="string"&&typeof value!=="number"))));return <>{values.length>0&&<dl className="flex min-w-0 flex-col gap-2">{values.map(item=><div key={item.key}><dt className="font-medium">{item.label}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{item.value}</dd></div>)}</dl>}{hidden&&<p className="subtle">Noen kildefelter er skjult fordi innholdet ikke kan vises sikkert. <a href="/settings#dine-data" className="underline">Gå til eksport av dine data</a>. Eksporten laster ned alle dine private data og krever nylig innlogging.</p>}</>;}
+const versionLabels:Record<string,string>={severity:'Alvorlighetsgrad',frequency:'Hyppighet',intakeTime:'Inntakstid',startedOn:'Startdato',stoppedOn:'Sluttdato',dose:'Dose',goalCategory:'Måltype',preferenceStance:'Holdning',preferencePriority:'Prioritet'};
+function VersionFacts({record}:{record:ClinicalRecord}){return <dl className="flex flex-col gap-2">{Object.entries(versionLabels).flatMap(([key,label])=>{const value=record.details?.[key];return typeof value==='string'||typeof value==='number'?[<div key={key}><dt>{label}</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{String(value)}</dd></div>]:[];})}</dl>;}
+export function HealthSourceHistory(props:Props){
+ return <details className="min-w-0 rounded-md border p-3 text-sm"><summary className="cursor-pointer font-medium">Kilde og historikk</summary><div className="mt-3 flex min-w-0 flex-col gap-4">
+  {props.state==='loading'?<p role="status">Henter kilde og historikk …</p>:props.state==='error'?<p>Kilde og historikk kunne ikke hentes. Lukk og prøv igjen.</p>:<><p>Kilde: {providers[props.record.source.provider] ?? 'Ukjent'}</p>
+   {props.record.details?.original!=null&&<section aria-label="Opprinnelige kildefelter"><h3 className="mb-2 font-medium">Opprinnelige kildefelter</h3><SourceFields record={props.record}/></section>}
+   {props.history.length>0&&<section aria-label="Tidligere versjoner"><h3 className="mb-2 font-medium">Tidligere versjoner</h3><div className="flex flex-col gap-3">{props.history.map((version,index)=><details key={`${version.revision}:${version.knownAt}:${index}`}><summary className="cursor-pointer">Versjon {version.revision} · kjent {version.knownAt}</summary><div className="mt-2 flex min-w-0 flex-col gap-2"><p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{version.record.name}</p>{version.record.notes&&<p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{version.record.notes}</p>}{version.record.date&&<p>Dato: {version.record.date}</p>}{version.record.value!==null&&version.record.value!==undefined&&<p>Verdi: {version.record.operator} {version.record.value} {version.record.unit}</p>}<p>Kilde: {providers[version.record.source.provider] ?? 'Ukjent'}</p><VersionFacts record={version.record}/><SourceFields record={version.record}/></div></details>)}</div></section>}
+   {!fields(props.record).length&&!props.history.length&&<p>Ingen tilgjengelige kildefelter eller tidligere versjoner.</p>}
+  </>}
+ </div></details>;
+}
