@@ -10,12 +10,27 @@
 .badges { display: flex; flex-wrap: wrap; gap: .4rem; }
 .badge { min-width: 0; max-width: 100%; border-radius: .7rem; padding: .35rem .65rem; background: var(--muted); font-size: .8rem; }
 .description { display: flex; flex-direction: column; gap: 1rem; font-size: .9rem; line-height: 1.6; }
-.description p, .actions p, .symptomNotes dd { white-space: pre-wrap; overflow-wrap: anywhere; }
+.description p, .actions p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .actions { display: grid; gap: .65rem; }
 .actions li { padding: .75rem; border-radius: .5rem; background: var(--muted); font-size: .85rem; }
 .actions p { margin-top: .25rem; color: var(--muted-foreground); }
-.symptomNotes { margin-top: .75rem; display: grid; gap: .5rem; font-size: .8rem; color: var(--muted-foreground); }
-.symptomNotes dt { font-weight: 600; }
+.group { min-width: 0; border: 1px solid var(--border); border-radius: .75rem; }
+.groupTrigger { width: 100%; height: auto; min-height: 3rem; justify-content: flex-start; padding: .75rem 1rem; font-weight: 600; }
+.count { color: var(--muted-foreground); font-size: .8rem; font-weight: 400; }
+button[aria-expanded="true"] > .chevron { transform: rotate(180deg); }
+.groupContent { padding-inline: .5rem; }
+.eventRow { min-width: 0; border-top: 1px solid var(--border); }
+.eventTrigger { display: grid; grid-template-columns: auto minmax(0, 6rem) minmax(0, 1fr) auto; width: 100%; height: auto; min-height: 3rem; text-align: left; white-space: normal; padding: .75rem .5rem; gap: .75rem; }
+.rowType, .rowDate { font-size: .75rem; color: var(--muted-foreground); font-weight: 400; }
+.rowTitle { min-width: 0; overflow-wrap: anywhere; }
+.eventContent { padding-block: .25rem .75rem; }
+@media (max-width: 40rem) {
+  .eventTrigger { grid-template-columns: auto minmax(0, 1fr); gap: .25rem .5rem; }
+  .rowType { grid-column: 2; }
+  .rowTitle { grid-column: 2; }
+  .rowDate { grid-column: 2; }
+  .eventTrigger > .chevron { grid-column: 1; grid-row: 1 / 4; }
+}
 .editor { max-height: 90dvh; overflow-y: auto; }
 .editor fieldset { min-width: 0; }
 .editor h4 { font-size: .9rem; font-weight: 600; }

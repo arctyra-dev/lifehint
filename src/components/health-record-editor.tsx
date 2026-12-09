@@ -35,7 +35,7 @@ const categories = [
   { value: "food", label: "Matpreferanse", add: "Legg til matpreferanse" },
   { value: "training", label: "Treningspreferanse", add: "Legg til treningspreferanse" },
 ];
-interface Draft { category: string; name: string; notes: string; date: string; value: string; operator: string; unit: string; dose: string; frequency: string; intakeTime: string; severity: string; startedOn: string; stoppedOn: string; confirmedFacts: HealthRecordFactKey[]; needsReview: boolean; reviewedImportConflict: boolean; goalCategory:string;preferenceStance:string;preferencePriority:string;labGroupId:string }
+interface Draft { category: string; name: string; notes: string; date: string; value: string; operator: string; unit: string; referenceRange: string; dose: string; frequency: string; intakeTime: string; severity: string; startedOn: string; stoppedOn: string; confirmedFacts: HealthRecordFactKey[]; reviewedImportConflict: boolean; goalCategory:string;preferenceStance:string;preferencePriority:string;labGroupId:string }
 function scalar(value: unknown) { return typeof value === "string" || typeof value === "number" ? String(value) : ""; }
 function doseValue(record?: ClinicalRecord) { return Object.hasOwn(record?.details ?? {}, "dose") ? record?.details?.dose : record?.value; }
 function category(record: ClinicalRecord) {
@@ -45,7 +45,7 @@ function category(record: ClinicalRecord) {
 }
 function makeDraft(kind: Kind, subtype?: Subtype, record?: ClinicalRecord,initialGroupId?:string): Draft {
   const metadata=record?explicitPreferenceMetadata(record):null;
-  return { category: record ? category(record) : subtype ?? kind, name: record?.name ?? "", notes: record?.notes ?? "", date: record?.date?.slice(0, 10) ?? "", value: scalar(record?.value), operator: record?.operator ?? "", unit: record?.unit ?? "", dose: scalar(doseValue(record)), frequency: editableHealthFact(record,"frequency"), intakeTime: editableHealthFact(record,"intakeTime"), severity:editableHealthFact(record,"severity"), startedOn:editableHealthFact(record,"startedOn"),stoppedOn:editableHealthFact(record,"stoppedOn"),confirmedFacts:[],needsReview: record?.needsReview === true || !!record && !category(record), reviewedImportConflict: false,goalCategory:record?explicitGoalCategory(record)??"unknown":"unknown",preferenceStance:metadata?.preferenceStance??"unknown",preferencePriority:metadata?.preferencePriority??"unknown",labGroupId:record?record.labGroupId??'ungrouped':initialGroupId??'ungrouped' };
+  return { category: record ? category(record) : subtype ?? kind, name: record?.name ?? "", notes: record?.notes ?? "", date: record?.date?.slice(0, 10) ?? "", value: scalar(record?.value), operator: record?.operator ?? "", unit: record?.unit ?? "", referenceRange: record?.referenceRange ?? "", dose: scalar(doseValue(record)), frequency: editableHealthFact(record,"frequency"), intakeTime: editableHealthFact(record,"intakeTime"), severity:editableHealthFact(record,"severity"), startedOn:editableHealthFact(record,"startedOn"),stoppedOn:editableHealthFact(record,"stoppedOn"),confirmedFacts:[], reviewedImportConflict: false,goalCategory:record?explicitGoalCategory(record)??"unknown":"unknown",preferenceStance:metadata?.preferenceStance??"unknown",preferencePriority:metadata?.preferencePriority??"unknown",labGroupId:record?record.labGroupId??'ungrouped':initialGroupId??'ungrouped' };
 }
 
 /** Readable typed values for explicit source and concurrency comparisons. */
@@ -112,18 +112,19 @@ export function HealthRecordEditor({ record, kind, subtype, onSaved,disabled=fal
   async function save(event: FormEvent) {
     event.preventDefault(); setError(""); setInvalid([]);
     const selected = draft.category;
-    const common = { name: draft.name, notes: draft.notes, ...(!isCondition&&!isRegimen?{date:draft.date||null}:{}), needsReview: selected === "archive" || draft.needsReview, ...(pendingImport && draft.reviewedImportConflict ? { reviewedImportConflict: true } : {}) };
+    const reviewedImportConflict = !!pendingImport && draft.reviewedImportConflict;
+    const common = { name: draft.name, notes: draft.notes, ...(!isCondition&&!isRegimen?{date:draft.date||null}:{}), needsReview: selected === "archive" || (!!current?.needsReview && !reviewedImportConflict), ...(reviewedImportConflict ? { reviewedImportConflict: true } : {}) };
     const facts:Partial<Record<HealthRecordFactKey,string|null>>={};
     const relevantFacts:HealthRecordFactKey[]=isRegimen?["frequency","intakeTime","startedOn","stoppedOn"]:isCondition?["severity","frequency","startedOn","stoppedOn"]:[];
     for(const key of relevantFacts)if(draft[key]!==baseline[key]||draft.confirmedFacts.includes(key))facts[key]=draft[key].trim()||null;
     const input = isRegimen ? { ...common, kind: "regimen", subtype: selected, dose: unchangedScalar(draft.dose, doseValue(current)), unit: draft.unit || null, ...facts }
-      : isLab ? { ...common, kind: "lab", value: unchangedScalar(draft.value, current?.value), operator: draft.operator || null, unit: draft.unit || null,labGroupId:draft.labGroupId==='ungrouped'?null:draft.labGroupId }
+      : isLab ? { ...common, kind: "lab", value: unchangedScalar(draft.value, current?.value), operator: draft.operator || null, unit: draft.unit || null, referenceRange: draft.referenceRange !== baseline.referenceRange ? draft.referenceRange.trim() || null : undefined, labGroupId:draft.labGroupId==='ungrouped'?null:draft.labGroupId }
         : ["food", "training"].includes(selected) ? { ...common, kind: "preference", subtype: selected, ...(draft.preferenceStance!==baseline.preferenceStance?{preferenceStance:draft.preferenceStance==="unknown"?null:draft.preferenceStance}:{}),...(draft.preferencePriority!==baseline.preferencePriority?{preferencePriority:draft.preferencePriority==="unknown"?null:draft.preferencePriority}:{}) }
           : selected==="goal"?{...common,kind:"goal",...(draft.goalCategory!==baseline.goalCategory?{goalCategory:draft.goalCategory==="unknown"?null:draft.goalCategory}:{})}:{ ...common, kind: selected,...facts };
     const parsed = healthRecordInputSchema.safeParse(input);
     if (!parsed.success) {
       setInvalid(parsed.error.issues.map(issue => String(issue.path[0])));
-      setError(!selected ? "Velg plassering, eller behold opplysningen til gjennomgang." : "Kontroller navn, dato og feltene før du lagrer."); return;
+      setError(!selected ? "Velg plassering før du lagrer." : "Kontroller navn, dato og feltene før du lagrer."); return;
     }
     if((isRegimen||isCondition)&&draft.startedOn&&draft.stoppedOn&&draft.stoppedOn<draft.startedOn){setInvalid(["stoppedOn"]);setError("Sluttdato må være etter eller lik startdato.");return;}
     if (record && (!current?.revision || conflict)) { setError("Hent og gjennomgå nyeste versjon før du lagrer."); return; }
@@ -137,7 +138,7 @@ export function HealthRecordEditor({ record, kind, subtype, onSaved,disabled=fal
     } finally { setPending(false); }
   }
 
-  function textField(key: "name" | "value" | "operator" | "unit" | "dose" | "frequency" | "intakeTime", label: string, maxLength = 200) {
+  function textField(key: "name" | "value" | "operator" | "unit" | "referenceRange" | "dose" | "frequency" | "intakeTime", label: string, maxLength = 200) {
     return <Field data-invalid={invalid.includes(key)}><FieldLabel htmlFor={`${id}-${key}`}>{label}</FieldLabel><Input id={`${id}-${key}`} aria-invalid={invalid.includes(key)} value={draft[key]} onChange={event => change(key, event.target.value)} maxLength={maxLength} required={key === "name"}/></Field>;
   }
   function factField(key:HealthRecordFactKey,label:string,isDate=false){
@@ -167,14 +168,14 @@ export function HealthRecordEditor({ record, kind, subtype, onSaved,disabled=fal
       {draft.category==="goal"&&<HealthMetadataOptions label="Måltype" options={goalOptions} unknownLabel="Ikke kategorisert" value={draft.goalCategory} onChange={value=>change("goalCategory",value)}/>}
       {["food","training"].includes(draft.category)&&<><HealthMetadataOptions label="Holdning" options={stanceOptions} value={draft.preferenceStance} onChange={value=>change("preferenceStance",value)}/><HealthMetadataOptions label="Prioritet" options={priorityOptions} value={draft.preferencePriority} onChange={value=>change("preferencePriority",value)}/><FieldDescription>Holdning og prioritet er separate valg. Uavklart betyr at du ikke har tatt stilling.</FieldDescription></>}
       {isLab && <><Field><FieldLabel htmlFor={`${id}-lab-group`}>Gruppe</FieldLabel><Select value={draft.labGroupId} onValueChange={value=>change('labGroupId',value)}><SelectTrigger id={`${id}-lab-group`} className="w-full"><SelectValue/></SelectTrigger><SelectContent><SelectGroup><SelectItem value="ungrouped">Uten gruppe</SelectItem>{groups.map(group=><SelectItem key={group.id} value={group.id}>{group.name}</SelectItem>)}</SelectGroup></SelectContent></Select><FieldDescription>Velg gruppen selv. Gruppene beskriver ikke en diagnose.</FieldDescription></Field>{textField("value", "Verdi", 1000)}<div className="equal-columns">{textField("operator", "Sammenligningstegn", 30)}{textField("unit", "Enhet")}</div><FieldDescription>Verdi kan være tall eller tekst. Behold tegn som &lt; og &gt; slik de står i svaret.</FieldDescription></>}
+      {isLab && textField("referenceRange", "Referanseområde (valgfritt)")}
       {isCondition&&choiceField("severity","Alvorlighetsgrad")}
       {isRegimen && <><div className="equal-columns">{textField("dose", "Dose", 1000)}{textField("unit", "Enhet")}</div>{factField("intakeTime", "Inntakstid")}<FieldDescription>Beskriv bare det du kjenner til. Ingen dose eller inntakstid fylles inn automatisk.</FieldDescription></>}
       {(isCondition||isRegimen)&&<>{choiceField("frequency","Hyppighet")}<div className="equal-columns">{factField("startedOn","Startdato (valgfritt)",true)}{factField("stoppedOn","Sluttdato (valgfritt)",true)}</div><FieldDescription>Ukjent sluttdato betyr ikke at opplysningen fortsatt gjelder.</FieldDescription></>}
       {!isCondition&&!isRegimen&&<Field data-invalid={invalid.includes("date")}><FieldLabel htmlFor={`${id}-date`}>Dato (valgfritt)</FieldLabel><Input id={`${id}-date`} type="date" value={draft.date} aria-invalid={invalid.includes("date")} onChange={event => change("date", event.target.value)}/><FieldDescription>Tomt felt betyr at datoen er ukjent.</FieldDescription></Field>}
       <Field><FieldLabel htmlFor={`${id}-notes`}>Notat</FieldLabel><Textarea id={`${id}-notes`} maxLength={8000} value={draft.notes} onChange={event => change("notes", event.target.value)}/></Field>
-      {record && draft.category !== "archive" && <Field orientation="horizontal"><Checkbox id={`${id}-review`} checked={draft.needsReview} onCheckedChange={value => change("needsReview", value === true)}/><FieldLabel htmlFor={`${id}-review`}>Krever videre gjennomgang</FieldLabel></Field>}
       {record && (loading ? <HealthSourceHistory state="loading"/> : detailFailed || !current ? <HealthSourceHistory state="error"/> : <HealthSourceHistory state="ready" record={current} history={history}/>)}
-      {pendingImport && <section aria-label="Forslag fra ny kildeinnlesing" className="flex flex-col gap-4 rounded-md border p-3"><h3 className="font-medium">Forslag fra ny kildeinnlesing</h3><p className="subtle">Kilden har nye opplysninger etter din rettelse. Sammenlign forslaget under med feltene over. En vanlig lagring av notatet avklarer ikke forskjellen.</p><HealthRecordSummary record={pendingImport} labGroups={groups}/><Field orientation="horizontal"><Checkbox id={`${id}-review-import`} checked={draft.reviewedImportConflict} onCheckedChange={value => change("reviewedImportConflict", value === true)}/><FieldLabel htmlFor={`${id}-review-import`}>Jeg har sammenlignet og vil beholde min rettelse</FieldLabel></Field><p className="subtle">Du kan rette feltene før du lagrer. Hvis alt ellers er avklart, kan du også fjerne «Krever videre gjennomgang».</p></section>}
+      {pendingImport && <section aria-label="Forslag fra ny kildeinnlesing" className="flex flex-col gap-4 rounded-md border p-3"><h3 className="font-medium">Forslag fra ny kildeinnlesing</h3><p className="subtle">Kilden har nye opplysninger etter din rettelse. Sammenlign forslaget med feltene over før du bekrefter.</p><HealthRecordSummary record={pendingImport} labGroups={groups}/><Field orientation="horizontal"><Checkbox id={`${id}-review-import`} checked={draft.reviewedImportConflict} onCheckedChange={value => change("reviewedImportConflict", value === true)}/><FieldLabel htmlFor={`${id}-review-import`}>Jeg har sammenlignet og vil beholde min rettelse</FieldLabel></Field></section>}
       {draft.category === "archive" && <FieldDescription>Opplysningen beholdes til gjennomgang med kilde og historikk. Ingen ny kategori utledes automatisk.</FieldDescription>}
       {dirty && <p role="status" className="subtle">Endringer er ikke lagret.</p>}
       {error && <ErrorState message={error}/>}

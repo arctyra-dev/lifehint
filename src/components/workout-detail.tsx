@@ -1,9 +1,9 @@
 "use client";
 import Link from 'next/link';
 import {useRouter} from 'next/navigation';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {toast} from 'sonner';
-import {Archive,ArchiveRestore,ChevronDown} from 'lucide-react';
+import {Activity,Archive,ArchiveRestore,ChevronDown,ClipboardList,History} from 'lucide-react';
 import type {WorkoutDetail,WorkoutTemplate} from '@/contracts';
 import type {WorkoutVersion} from '@/domain/workout-versioning';
 import type {WorkoutExecution} from '@/domain/workout-executions';
@@ -20,6 +20,7 @@ import {WorkoutExercises} from './workout-exercises';
 import {WorkoutEditor} from './workout-editor';
 import {WorkoutExecutionEditor} from './workout-execution-editor';
 import {WorkoutExecutionHistory} from './workout-execution-history';
+import {SectionDisclosure} from './section-disclosure';
 export {WorkoutExercises} from './workout-exercises';
 
 export function WorkoutDetailPage({id,version}:{id:string;version?:string}) {
@@ -29,6 +30,12 @@ export function WorkoutDetailPage({id,version}:{id:string;version?:string}) {
  const nextPage=useResource<WorkoutDetail>(cursor?`workout-templates/${id}?${query?`${query}&`:''}cursor=${encodeURIComponent(cursor)}`:null);
  const versions=useResource<{versions:WorkoutVersion[];nextCursor:string|null}>(`workout-templates/${id}/versions${versionCursor?`?cursor=${encodeURIComponent(versionCursor)}`:''}`);
  const executions=useResource<{executions:WorkoutExecution[];nextCursor:string|null}>(`workout-templates/${id}/executions${executionCursor?`?cursor=${encodeURIComponent(executionCursor)}`:''}`);
+ const reloadDetail=resource.reload,reloadNext=nextPage.reload,reloadVersions=versions.reload,reloadExecutions=executions.reload;
+ useEffect(()=>{
+  const refresh=()=>{reloadDetail();reloadNext();reloadVersions();reloadExecutions();};
+  window.addEventListener('lifehint:agent-training-changed',refresh);
+  return ()=>window.removeEventListener('lifehint:agent-training-changed',refresh);
+ },[reloadDetail,reloadNext,reloadVersions,reloadExecutions]);
  const activities=cursor?nextPage:resource;
  const [override,setOverride]=useState<WorkoutTemplate|null>(null),[editing,setEditing]=useState(false),[using,setUsing]=useState(false);
  const [pendingOrder,setPendingOrder]=useState<number[]|null>(null),[error,setError]=useState('');
@@ -70,9 +77,15 @@ export function WorkoutDetailPage({id,version}:{id:string;version?:string}) {
    <div className="grid min-w-0 gap-6">
     {version==='original'&&<p className="prose-note">Dette er opprinnelig kildeinnhold. Åpne en innholdsversjon for å registrere en gjennomføring.</p>}
     {error&&<ErrorState message={error} retry={retry?()=>void saveOrder(retry.order,retry.revision):resource.reload}/>}
-    <WorkoutExercises exercises={template.exercises} format={template.format} exerciseOrder={pendingOrder??template.exerciseOrder} pending={pendingOrder!==null||archiving} onOrderChange={!version&&active?order=>void saveOrder(order):undefined}/>
-    <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-5" aria-label="Gjennomføringer"><h2 className="section-label">Gjennomføringer</h2><p className="subtle">{template.executionCount} gjennomføringer totalt. Manuelle registreringer og koblede Garmin-aktiviteter telles én gang når de gjelder samme trening.</p>{executions.loading&&<Loading/>}{executions.error&&<ErrorState message={executions.error} retry={executions.reload}/>}{executions.data&&(executions.data.executions.length?<WorkoutExecutionHistory executions={executions.data.executions} onSaved={reload}/>:<p className="subtle">Ingen manuelle gjennomføringer ennå.</p>)}<div className="flex flex-wrap gap-2">{executionCursor&&<Button variant="outline" onClick={()=>setExecutionCursor(null)}>Nyeste gjennomføringer</Button>}{executions.data?.nextCursor&&<Button variant="outline" onClick={()=>setExecutionCursor(executions.data!.nextCursor)}>Eldre gjennomføringer</Button>}</div></section>
-    <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-5" aria-label="Koblede aktiviteter"><h2 className="section-label">Koblede Garmin-aktiviteter</h2><p className="subtle">Importerte aktiviteter du har koblet til økten. En kobling bekrefter ikke utførte øvelsesverdier.</p>{activities.loading&&<Loading/>}{activities.error&&<ErrorState message={activities.error} retry={activities.reload}/>}{activities.data&&(activities.data.activities.length?activities.data.activities.map(activity=><Link className="data-row min-w-0 gap-3" href={`/history/${activity.localDate}`} key={activity.id}><span className="min-w-0 break-words">{activity.name}<br/><span className="subtle">{formatDate(activity.localDate,false)}</span></span><span className="shrink-0 text-sm">{duration(activity.durationSeconds)}</span></Link>):<p className="subtle">Ingen koblede aktiviteter ennå.</p>)}<div className="flex flex-wrap gap-2">{cursor&&<Button variant="outline" onClick={()=>setCursor(null)}>Til starten</Button>}{activities.data?.nextCursor&&<Button variant="outline" onClick={()=>setCursor(activities.data!.nextCursor)}>Neste aktiviteter</Button>}</div></section>
+    <SectionDisclosure title="Øvelser" headingLevel={2} defaultOpen icon={<ClipboardList aria-hidden="true"/>}>
+     <WorkoutExercises exercises={template.exercises} format={template.format} exerciseOrder={pendingOrder??template.exerciseOrder} pending={pendingOrder!==null||archiving} onOrderChange={!version&&active?order=>void saveOrder(order):undefined}/>
+    </SectionDisclosure>
+    <SectionDisclosure title="Gjennomføringer" headingLevel={2} defaultOpen icon={<History aria-hidden="true"/>}>
+     <div className="grid min-w-0 gap-3"><p className="subtle">{template.executionCount} gjennomføringer totalt. Manuelle registreringer og koblede Garmin-aktiviteter telles én gang når de gjelder samme trening.</p>{executions.loading&&<Loading/>}{executions.error&&<ErrorState message={executions.error} retry={executions.reload}/>}{executions.data&&(executions.data.executions.length?<WorkoutExecutionHistory executions={executions.data.executions} onSaved={reload}/>:<p className="subtle">Ingen manuelle gjennomføringer ennå.</p>)}<div className="flex flex-wrap gap-2">{executionCursor&&<Button variant="outline" onClick={()=>setExecutionCursor(null)}>Nyeste gjennomføringer</Button>}{executions.data?.nextCursor&&<Button variant="outline" onClick={()=>setExecutionCursor(executions.data!.nextCursor)}>Eldre gjennomføringer</Button>}</div></div>
+    </SectionDisclosure>
+    <SectionDisclosure title="Koblede aktiviteter" headingLevel={2} defaultOpen icon={<Activity aria-hidden="true"/>}>
+     <div className="grid min-w-0 gap-3"><p className="subtle">Importerte aktiviteter du har koblet til økten. En kobling bekrefter ikke utførte øvelsesverdier.</p>{activities.loading&&<Loading/>}{activities.error&&<ErrorState message={activities.error} retry={activities.reload}/>}{activities.data&&(activities.data.activities.length?activities.data.activities.map(activity=><Link className="data-row min-w-0 gap-3" href={`/history/${activity.localDate}`} key={activity.id}><span className="min-w-0 break-words">{activity.name}<br/><span className="subtle">{formatDate(activity.localDate,false)}</span></span><span className="shrink-0 text-sm">{duration(activity.durationSeconds)}</span></Link>):<p className="subtle">Ingen koblede aktiviteter ennå.</p>)}<div className="flex flex-wrap gap-2">{cursor&&<Button variant="outline" onClick={()=>setCursor(null)}>Til starten</Button>}{activities.data?.nextCursor&&<Button variant="outline" onClick={()=>setCursor(activities.data!.nextCursor)}>Neste aktiviteter</Button>}</div></div>
+    </SectionDisclosure>
    </div>
    {editing&&<WorkoutEditor template={template} onClose={()=>setEditing(false)} onSaved={()=>{setEditing(false);currentVersion();}}/>}
    {using&&<WorkoutExecutionEditor template={template} onClose={()=>setUsing(false)} onSaved={()=>{setUsing(false);reload();}}/>}

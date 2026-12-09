@@ -24,7 +24,7 @@ import {displayExerciseOrder} from './workout-exercises-presentation';
 
 interface DraftExercise {key: string; exerciseId?: string; name: string; description: string; guidanceUrl: string; prescription:WorkoutPrescriptionValue}
 
-export function WorkoutEditor({ onClose, onSaved,programs=[],initialProgramId=null,onProgramCreated,template }: {onClose: () => void; onSaved: () => void;programs?:WorkoutProgram[];initialProgramId?:string|null;onProgramCreated?:()=>void;template?:WorkoutTemplate}) {
+export function WorkoutEditor({ onClose, onSaved,programs=[],initialProgramId=null,onProgramCreated,template }: {onClose: () => void; onSaved: (programId: string | null) => void;programs?:WorkoutProgram[];initialProgramId?:string|null;onProgramCreated?:()=>void;template?:WorkoutTemplate}) {
   const initialExercises=()=>template?displayExerciseOrder(template.exercises.length,template.exerciseOrder).map(index=>{const {exerciseId,name,description,guidanceUrl,...prescription}=template.exercises[index];return {key:`initial-${index}`,exerciseId,name,description,guidanceUrl:guidanceUrl??'',prescription};}):[];
   const [name, setName] = useState(template?.name??''), [exercises, setExercises] = useState<DraftExercise[]>(initialExercises);
   const [programId,setProgramId]=useState<string|null>(template?.programId??initialProgramId);
@@ -62,7 +62,7 @@ export function WorkoutEditor({ onClose, onSaved,programs=[],initialProgramId=nu
     const parsed = template?workoutVersionCreateSchema.safeParse({...content,expectedRevision:template.revision}):workoutCreateSchema.safeParse({...content,programId});
     if (!parsed.success) {setError('Kontroller navn, øvelser og de valgte verdiene før du lagrer. Du kan legge til opptil 80 øvelser.'); return;}
     busy.current = true; setPending(true); setError('');
-    try {await send(template?`workout-templates/${template.id}/versions`:'workout-templates', 'POST', {name:parsed.data.name,...(template?{expectedRevision:template.revision}:{programId}),format:parsed.data.format,exercises:parsed.data.exercises}); onSaved();}
+    try {await send(template?`workout-templates/${template.id}/versions`:'workout-templates', 'POST', {name:parsed.data.name,...(template?{expectedRevision:template.revision}:{programId}),format:parsed.data.format,exercises:parsed.data.exercises}); onSaved(programId);}
     catch (failure) {setError(failure instanceof Error ? failure.message : 'Treningsøkten ble ikke lagret. Prøv igjen.');}
     finally {busy.current = false; setPending(false);}
   }

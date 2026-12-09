@@ -1,12 +1,14 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent } from "react";
-import { Pencil, Plus, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { ChevronDown, Pencil, Plus, X } from "lucide-react";
+import { Collapsible } from "radix-ui";
 import { toast } from "sonner";
 import type { FactorDefinition, HealthEvent, SymptomLog } from "@/contracts";
 import { healthEventInputSchema, healthEventPatchSchema } from "@/domain/health-events";
+import { groupHealthEvents } from "@/domain/health-event-groups";
 import { api, RequestError } from "@/lib/api-client";
-import { localDate, useResource } from "@/hooks/use-resource";
+import { formatDate, localDate, useResource } from "@/hooks/use-resource";
 import { useSession } from "@/components/providers";
 import { useDraftGuard } from "@/components/navigation-guard";
 import { ErrorState, EmptyState, Loading, Panel } from "@/components/common";
@@ -17,7 +19,7 @@ import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
 import { FactorPicker } from "@/components/factor-picker";
-import { HealthEventCard } from "@/components/health-event-card";
+import { eventTypeLabels, HealthEventCard } from "@/components/health-event-card";
 import { ClinicalChoiceSlider } from "@/components/clinical-choice-slider";
 import styles from "./health-events.module.css";
 
@@ -101,7 +103,6 @@ function EventEditor({ event, definitions, onSaved }: { event?: HealthEvent; def
       </section>
       <section className={styles.editorSection} aria-label="Faktorer"><h4>Faktorer</h4><FactorPicker factors={draft.factors} definitions={eventFactors} onDraftChange={setFactorDirty} onChange={factors => setDraft(current => ({ ...current, factors }))}/></section>
       <section className={styles.editorSection} aria-label="Dette gjorde jeg"><h4>Dette gjorde jeg</h4>{draft.actions.map((action, index) => <div className={styles.editorItem} key={action.id}><Input aria-label={`Navn på tiltak ${index + 1}`} maxLength={200} placeholder="Tiltak" value={action.title} onChange={e => setDraft(current => ({ ...current, actions: current.actions.map(item => item.id === action.id ? { ...item, title: e.target.value } : item) }))}/><Textarea aria-label={`Detaljer for tiltak ${index + 1}`} maxLength={2000} placeholder="Det du gjorde, med valgfrie detaljer" value={action.details} onChange={e => setDraft(current => ({ ...current, actions: current.actions.map(item => item.id === action.id ? { ...item, details: e.target.value } : item) }))}/><Button type="button" variant="ghost" size="sm" onClick={() => setDraft(current => ({ ...current, actions: current.actions.filter(item => item.id !== action.id) }))}>Fjern tiltak {index + 1}</Button></div>)}<Button className="justify-self-start" type="button" size="sm" variant="outline" onClick={() => setDraft(current => ({ ...current, actions: [...current.actions, { id: crypto.randomUUID(), title: "", details: "" }] }))}><Plus/>Tiltak</Button></section>
-      {event?.importConflict && <p className="subtle">Nye kildeopplysninger venter på gjennomgang. Dine lagrede opplysninger er beholdt.</p>}
       {error && <ErrorState message={error}/>}
       {conflict && <div className="stack" role="alert"><p>Hendelsen er endret et annet sted. Utkastet ditt er beholdt.</p><Button type="button" variant="outline" onClick={compare}>Hent lagret hendelse</Button>{latest && <><HealthEventCard event={latest}/><Button type="button" variant="outline" onClick={() => { setRevision(latest.revision ?? 1); setConflict(false); setLatest(null); setError(""); }}>Jeg har sammenlignet – fortsett med mitt utkast</Button></>}</div>}
       <div className="flex flex-wrap gap-2"><Button type="submit" disabled={pending || conflict || factorDirty}>{pending ? "Lagrer …" : "Lagre hendelse"}</Button><Button type="button" variant="ghost" onClick={() => changeOpen(false,true)}>Avbryt</Button></div>
@@ -111,6 +112,28 @@ function EventEditor({ event, definitions, onSaved }: { event?: HealthEvent; def
 }
 export function HealthEvents() {
   const resource = useResource<EventList>("events");
+  const { reload } = resource;
+  useEffect(() => {
+    window.addEventListener("lifehint:agent-health-changed", reload);
+    return () => window.removeEventListener("lifehint:agent-health-changed", reload);
+  }, [reload]);
   const definitions = resource.data?.symptomDefinitions ?? [];
-  return <Panel title="Sykdom, skade og hendelser" description="Hendelser, symptomer og det du gjorde, samlet i en oversikt."><div className="stack"><div><EventEditor definitions={definitions} onSaved={resource.reload}/></div>{resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}<div className="grid min-w-0 gap-4">{resource.data?.events.map(event => <HealthEventCard key={event.id} event={event}><EventEditor event={event} definitions={definitions} onSaved={resource.reload}/></HealthEventCard>)}{resource.data && !resource.data.events.length && <EmptyState title="Ingen hendelser ennå">Legg til en hendelse når du ønsker å huske et sykdomsforløp, en skade eller noe annet.</EmptyState>}</div></div></Panel>;
+  const { session } = useSession();
+  const { latest, groups } = groupHealthEvents(resource.data?.events ?? [], localDate(session?.profile?.timeZone));
+  const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({});
+  const [openEvents, setOpenEvents] = useState<Record<string, boolean>>({});
+  const card = (event: HealthEvent) => <HealthEventCard event={event}><EventEditor event={event} definitions={definitions} onSaved={resource.reload}/></HealthEventCard>;
+  return <Panel title="Sykdom, skade og hendelser" description="Hendelser, symptomer og det du gjorde, samlet i en oversikt."><div className="stack"><div><EventEditor definitions={definitions} onSaved={resource.reload}/></div>{resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}<div className="grid min-w-0 gap-4">
+    {latest && <div key={latest.id}>{card(latest)}</div>}
+    {groups.map(group => <Collapsible.Root key={group.key} open={openGroups[group.key] ?? false} onOpenChange={open => setOpenGroups(current => ({ ...current, [group.key]: open }))} className={styles.group}>
+      <h3><Collapsible.Trigger asChild><Button type="button" variant="ghost" className={styles.groupTrigger}><ChevronDown aria-hidden="true" className={styles.chevron}/><span>{group.label}</span><span className={styles.count}>{group.events.length}</span></Button></Collapsible.Trigger></h3>
+      <Collapsible.Content className={styles.groupContent}>
+        {group.events.map(event => <Collapsible.Root key={event.id} open={openEvents[event.id] ?? false} onOpenChange={open => setOpenEvents(current => ({ ...current, [event.id]: open }))} className={styles.eventRow}>
+          <Collapsible.Trigger asChild><Button type="button" variant="ghost" className={styles.eventTrigger} aria-label={`Vis hendelse: ${event.title}`}><ChevronDown aria-hidden="true" className={styles.chevron}/><span className={styles.rowType}>{eventTypeLabels[event.type]}</span><span className={styles.rowTitle}>{event.title}</span><span className={styles.rowDate}><time dateTime={event.startDate}>{formatDate(event.startDate, false)}</time>{event.endDate && <> – <time dateTime={event.endDate}>{formatDate(event.endDate, false)}</time></>}</span></Button></Collapsible.Trigger>
+          <Collapsible.Content className={styles.eventContent}>{card(event)}</Collapsible.Content>
+        </Collapsible.Root>)}
+      </Collapsible.Content>
+    </Collapsible.Root>)}
+    {resource.data && !resource.data.events.length && <EmptyState title="Ingen hendelser ennå">Legg til en hendelse når du ønsker å huske et sykdomsforløp, en skade eller noe annet.</EmptyState>}
+  </div></div></Panel>;
 }

@@ -57,6 +57,14 @@ describe("typed health records", () => {
     expect(healthRecordInputSchema.parse({kind:"lab",name:"Syntetisk prøve",value:"ukjent",unit:null,date:null,operator:"<"})).toMatchObject({value:"ukjent",unit:null,date:null,operator:"<"});
     expect(healthRecordInputSchema.safeParse({kind:"lab",name:"Prøve",date:"2026-02-31"}).success).toBe(false);
   });
+  it("stores a lab reference separately and preserves it when older clients omit it", () => {
+    const previous = { value: 0.12, operator: null, unit: "syntetisk enhet", referenceRange: "< 0,40 syntetisk enhet" };
+    const input = { kind: "lab", name: "Syntetisk prøve" };
+    expect(mergeHealthRecordData(previous, healthRecordInputSchema.parse(input))).toMatchObject(previous);
+    expect(mergeHealthRecordData(previous, healthRecordInputSchema.parse({ ...input, referenceRange: "< 0,45 syntetisk enhet" }))).toMatchObject({ ...previous, referenceRange: "< 0,45 syntetisk enhet" });
+    expect(mergeHealthRecordData(previous, healthRecordInputSchema.parse({ ...input, referenceRange: null })).referenceRange).toBeNull();
+    expect(healthRecordInputSchema.safeParse({ ...input, kind: "condition", referenceRange: "< 0,45" }).success).toBe(false);
+  });
   it("requires compatible subtypes and rejects ownership and arbitrary JSON", () => {
     for (const input of [{kind:"regimen",name:"Ukjent"},{kind:"preference",name:"Mat",subtype:"medication"},{kind:"condition",name:"Navn",userId:"other"},{kind:"goal",name:"Navn",details:{original:"changed"}}]) expect(healthRecordInputSchema.safeParse(input).success).toBe(false);
     expect(healthRecordInputSchema.safeParse({kind:"archive",name:"Uavklart",needsReview:true}).success).toBe(true);

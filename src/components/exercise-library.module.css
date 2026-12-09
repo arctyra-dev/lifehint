@@ -4,7 +4,9 @@
 .pickerCards { grid-template-columns: minmax(0,1fr); }
 .card { display: grid; grid-template-columns: 76px minmax(0,1fr); gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 12px; background: var(--card); min-width: 0; align-items: start; }
 .thumbnail { width: 76px; height: 76px; display: grid; place-items: center; overflow: hidden; border-radius: 8px; background: var(--muted); color: var(--muted-foreground); }
+.thumbnail > * { grid-area: 1 / 1; }
 .thumbnail img { width: 100%; height: 100%; object-fit: contain; }
+.thumbnail img[data-loaded="false"] { opacity: 0; }
 .body { display: grid; gap: 10px; min-width: 0; overflow-wrap: anywhere; }
 .meta { display: flex; flex-wrap: wrap; gap: 6px; }
 .media { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }

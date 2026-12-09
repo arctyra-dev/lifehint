@@ -53,7 +53,7 @@ for (const mobile of [false, true]) test(`shared catalogue and guide ${mobile ? 
   await page.getByRole('searchbox', {name: 'Søk etter øvelse'}).fill(`Testnavn ${token} ${mobile}`);
   const card = page.getByRole('article', {name, exact: true}); await expect(card).toBeVisible();
   if (mobile) {
-    const filters = page.getByRole('button', {name: 'Filtre (0)', exact: true});
+    const filters = page.getByRole('button', {name: 'Filtre', exact: true});
     await expect(filters).toHaveAttribute('aria-expanded', 'false');
     await filters.focus(); await page.keyboard.press('Enter');
     await expect(filters).toHaveAttribute('aria-expanded', 'true');
@@ -77,7 +77,7 @@ for (const mobile of [false, true]) test(`shared catalogue and guide ${mobile ? 
   for (const label of ['Kategori', 'Utstyr', 'Muskelgruppe']) {
     await page.getByRole('combobox', {name: label, exact: true}).click(); await page.getByRole('option', {name: 'Alle', exact: true}).click();
   }
-  if (mobile) await expect(page.getByRole('button', {name: 'Filtre (0)', exact: true})).toBeVisible();
+  if (mobile) await expect(page.getByRole('button', {name: 'Filtre', exact: true})).toBeVisible();
   await expect(card).toBeVisible();
   await card.getByRole('button', {name: `Se veiledning for ${name}`, exact: true}).focus(); await page.keyboard.press('Enter');
   const guide = page.getByRole('dialog', {name, exact: true}); await expect(guide).toContainText('Uavhengig syntetisk utførelse.'); await expect(guide).toContainText('LifeHint-fellesskapet');

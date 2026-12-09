@@ -10,6 +10,15 @@ const owner=crypto.randomUUID(),other=crypto.randomUUID();
 beforeAll(async()=>{if(!testUrl)return;process.env.DATABASE_URL=testUrl;const db=getDb();await db`insert into auth.users(id,aud,role,email) values(${owner},'authenticated','authenticated',${owner+'@synthetic.test'}),(${other},'authenticated','authenticated',${other+'@synthetic.test'})`;await db`insert into public.profiles(user_id,is_demo) values(${owner},true),(${other},true)`;});
 afterAll(async()=>{if(!testUrl)return;const db=getDb();await db`delete from auth.users where id in (${owner},${other})`;await db.end();});
 describe.skipIf(!testUrl)("health records in isolated LifeHint database",()=>{
+  it("revises a lab reference without changing its measured result or source", async () => {
+    const initial = await saveHealthRecord(owner, { kind: "lab", name: "Syntetisk referanseprøve", value: "0,12", unit: "syntetisk enhet", operator: null, notes: "Syntetisk kildenotat" });
+    const revised = await saveHealthRecord(owner, { kind: "lab", name: initial.name, notes: "", referenceRange: "< 0,45 syntetisk enhet" }, initial.id, initial.revision);
+    expect(revised).toMatchObject({ value: initial.value, unit: initial.unit, operator: initial.operator, source: { externalId: initial.source.externalId }, notes: "", referenceRange: "< 0,45 syntetisk enhet" });
+    const detail = await getHealthRecord(owner, initial.id);
+    expect(detail.history[0].record).toMatchObject({ notes: "Syntetisk kildenotat", value: initial.value });
+    expect(detail.history[0].record.referenceRange).toBeUndefined();
+    expect(detail.record.referenceRange).toBe(revised.referenceRange);
+  });
   it("preserves source originals and omitted facts, clears only explicit fields and keeps old snapshots",async()=>{
     const db=getDb();const externalId=crypto.randomUUID();
     const original={severity:"synthetic legacy",started_on:"unknown synthetic date"};

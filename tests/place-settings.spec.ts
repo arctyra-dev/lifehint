@@ -23,7 +23,9 @@ async function setup(page: Page, withMapboxPlace = false) {
     else return route.fulfill({ status: 503, json: { error: { code: "SYNTHETIC_UNAVAILABLE", message: "Utilgjengelig i syntetisk test." } } });
     await route.fulfill({ json: { data }, headers: { "Cache-Control": "no-store" } });
   });
-  await page.goto("/settings"); await expect(page.getByText("Syntetisk sted", { exact: true })).toBeVisible();
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
+  await expect(page.getByText("Syntetisk sted", { exact: true })).toBeVisible();
   return { requests, searches };
 }
 test("settings administer places without stay or coordinate fields", async ({ page }) => {

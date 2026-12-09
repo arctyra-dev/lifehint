@@ -127,6 +127,7 @@ async function fillSensitiveCode(page: Page, label: string, code: string) {
 
 async function logoutByVisibleUi(page: Page) {
   await page.goto("/me");
+  await page.getByRole("button", { name: "Dine data", exact: true }).click();
   const response = page.waitForResponse((item) => item.url() === `${testWebOrigin}/api/auth/logout` && item.request().method() === "POST");
   await page.getByRole("button", { name: "Logg ut", exact: true }).click();
   expect((await response).status()).toBe(200);
@@ -221,6 +222,7 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   expect(afterDay.data?.entry?.revision).toBe((second.data?.revision ?? 0) + 1);
 
   await page.goto("/me");
+  await page.getByRole("button", { name: "Dine data", exact: true }).click();
   const exportedResponse = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/export`);
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Eksporter mine data", exact: true }).click();
@@ -258,6 +260,7 @@ test("actual TOTP enrollment gates a later email session until MFA verification"
   expect(totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1)).toBe("287082");
   await loginByVisibleOtp(page, "other@lifehint.test");
   await page.goto("/me");
+  await page.getByRole("button", { name: "Personvern og sikkerhet", exact: true }).click();
   const enrolled = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/auth/mfa/enroll`);
   await page.getByRole("button", { name: "Sett opp autentiseringsapp", exact: true }).click();
   expect((await enrolled).status()).toBe(200);
@@ -330,9 +333,15 @@ test("actual email OTP supports structured event persistence, replay, revision a
     const replay=await page.request.post("/api/events",{data:input,headers:{Origin:testWebOrigin}});expect(replay.status()).toBe(200);
     expect((await replay.json()).data.id).toBe(eventId);
     const rows=await database!`select id,actions from public.health_events where user_id=${owner.id} and title=${title}`;expect(rows).toHaveLength(1);expect(rows[0].actions).toMatchObject([{title:"Syntetisk hvile"}]);
-    await page.reload();const card=page.getByRole("article",{name:title,exact:true});await expect(card).toContainText("Syntetisk hvile");
-    await card.getByText("Målinger i perioden",{exact:true}).scrollIntoViewIfNeeded();
-    await expect(card.getByText("Stress",{exact:true}).first()).toBeVisible();
+    await page.reload();
+    const card=page.getByRole("article",{name:title,exact:true});
+    const januaryGroup=page.getByRole("button",{name:/^(januar|2026)\s+\d+$/i});
+    await expect.poll(async()=>await card.isVisible()||await januaryGroup.isVisible()).toBe(true);
+    if(!await card.isVisible()){
+      await januaryGroup.click();
+      await page.getByRole("button",{name:`Vis hendelse: ${title}`,exact:true}).click();
+    }
+    await expect(card).toContainText("Syntetisk hvile");
     await card.getByRole("button",{name:"Rediger hendelse",exact:true}).click();
     const edit=page.getByRole("dialog",{name:"Rediger hendelse",exact:true});await edit.getByLabel("Beskrivelse",{exact:true}).fill("Syntetisk rettelse");
     const changed=page.waitForResponse(item=>item.url()===`${testWebOrigin}/api/events/${eventId}`&&item.request().method()==="PATCH");

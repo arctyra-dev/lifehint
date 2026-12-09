@@ -39,7 +39,10 @@ export function requireRecentIdentity(session:AuthenticatedSession,now=Date.now(
   const methods=session.claims.amr as {method:string;timestamp:number}[]|undefined;
   if(!methods?.some(item=>["otp","totp","mfa/totp"].includes(item.method) && item.timestamp*1000<=now+30000 && now-item.timestamp*1000<=10*60*1000)) throw new HttpError(403,"RECENT_AUTH_REQUIRED","Bekreft identiteten på nytt med en ny kode.");
 }
-export async function sessionView(session:AuthenticatedSession|null):Promise<SessionView> {
+export function webMcpAvailable(hostname: string) {
+  return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+}
+export async function sessionView(session:AuthenticatedSession|null, hostname = ""):Promise<SessionView> {
   const capabilities={openai:Boolean(process.env.OPENAI_API_KEY),garmin:false,frost:Boolean(process.env.FROST_CLIENT_ID)};
   if(!session)return {user:null,profile:null,capabilities,budget:null};
   const factors=await getDb()`select id,friendly_name from auth.mfa_factors where user_id=${session.user.id} and status='verified'`;
@@ -49,5 +52,5 @@ export async function sessionView(session:AuthenticatedSession|null):Promise<Ses
   capabilities.garmin=Boolean(connection);
   const month=new Date().toISOString().slice(0,7);
   const [budget]=await getDb()`select * from private.budget_months where user_id=${session.user.id} and month=${month+"-01"}`;
-  return {user:{id:session.user.id,email:session.user.email??""},profile:session.profile,capabilities,budget:{limitUsd:Number(budget?.limit_usd??10),spentUsd:Number(budget?.spent_usd??0),reservedUsd:Number(budget?.reserved_usd??0),month},mfa};
+  return {user:{id:session.user.id,email:session.user.email??""},profile:session.profile,capabilities:{...capabilities,...(webMcpAvailable(hostname) ? { webmcp: true } : {})},budget:{limitUsd:Number(budget?.limit_usd??10),spentUsd:Number(budget?.spent_usd??0),reservedUsd:Number(budget?.reserved_usd??0),month},mfa};
 }

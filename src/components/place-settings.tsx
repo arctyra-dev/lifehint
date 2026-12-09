@@ -106,7 +106,7 @@ export function PlaceSettings() {
     catch (reason) { toast.error(reason instanceof Error ? reason.message : "Stedet ble ikke endret. Prøv igjen."); }
     finally { setPending(null); }
   }
-  return <Panel title="Steder" description="Lagre favoritter og velg stedet som foreslås når du registrerer."><div className="stack">
+  return <Panel title="Steder" headingLevel={3} description="Lagre favoritter og velg stedet som foreslås når du registrerer."><div className="stack">
     {resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}
     {resource.data?.places.length ? resource.data.places.map((place) => <div className="data-row flex-wrap gap-3" key={place.id}>
       <div><div className="wrap"><MapPin className="size-4"/><strong>{place.name}</strong>{place.archived && <Badge variant="outline">Arkivert</Badge>}{place.isDefault && <Badge variant="secondary">Standardsted</Badge>}</div><p className="subtle">{place.favorite ? "Favoritt" : "Engangssted"} · {place.timeZone}</p></div>

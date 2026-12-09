@@ -12,6 +12,13 @@ describe('explicit synthetic lab grouping',()=>{
  it('moves freely in both directions without mutating the baseline',()=>{
   const before=[a,b,c];expect(reorderLabGroups(before,c,a)).toEqual([c,a,b]);expect(reorderLabGroups(before,a,c)).toEqual([b,c,a]);expect(before).toEqual([a,b,c]);expect(reorderLabGroups(before,'missing',a)).toEqual(before);
  });
+ it('reorders visible groups while retaining hidden groups at their exact positions',()=>{
+  const before=['hidden-first',a,'hidden-middle',b,c,'hidden-last'];
+  expect(reorderLabGroups(before,c,a,[a,b,c])).toEqual(['hidden-first',c,'hidden-middle',a,b,'hidden-last']);
+  expect(reorderLabGroups(before,a,c,[a,b,c])).toEqual(['hidden-first',b,'hidden-middle',c,a,'hidden-last']);
+  expect(reorderLabGroups(before,'hidden-middle',a,[a,b,c])).toEqual(before);
+  expect(before).toEqual(['hidden-first',a,'hidden-middle',b,c,'hidden-last']);
+ });
  it('accepts lab membership only as explicit metadata and preserves exact clinical JSON',()=>{
   const previous={value:'0,50',operator:'<',unit:'kU/L',source:{provider:'prototype',externalId:'synthetic'},details:{original:{synthetic:true}}};
   const input=healthRecordInputSchema.parse({kind:'lab',name:'Syntetisk prøve',labGroupId:a});

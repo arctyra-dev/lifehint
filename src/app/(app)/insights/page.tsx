@@ -5,6 +5,8 @@ import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { EmptyState, ErrorState, Loading, PageHeading } from "@/components/common";
 import { InsightView } from "@/components/data-views";
+import { EveningInsightCards } from "@/components/evening-insight-cards";
+import type { EveningInsights } from "@/domain/evening-insights";
 import { localDate, shiftDate, useResource, formatDate } from "@/hooks/use-resource";
 import { useSession } from "@/components/providers";
 import { api } from "@/lib/api-client";
@@ -30,8 +32,15 @@ function InsightRow({ insight }: { insight: InsightListItem }) {
 export default function Insights() {
   const { session } = useSession(); const date = localDate(session?.profile?.timeZone);
   const [cursor, setCursor] = useState<string | null>(null);
+  const patterns = useResource<EveningInsights>("insight-patterns");
   const resource = useResource<InsightListPage>(`insights?from=${shiftDate(date, -89)}&to=${date}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`);
   const [pending, setPending] = useState(false);
-  async function recalculate() { setPending(true); try { const job = await api<JobView>("insights", { method: "POST", body: JSON.stringify({ date }) }); toast.success(job.message ?? "Ny beregning venter på tur. Oppdater visningen om litt."); resource.reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "Kunne ikke starte beregningen. Prøv igjen."); } finally { setPending(false); } }
-  return <><PageHeading title="Innsikt" description="Observasjoner og mulige sammenhenger fra dagene dine." action={<Button variant="outline" onClick={recalculate} disabled={pending}><RefreshCw data-icon="inline-start"/>{pending ? "Starter …" : "Beregn på nytt"}</Button>}/>{resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>} {resource.data && <>{resource.data.insights.length ? resource.data.insights.map(i => <InsightRow key={i.id} insight={i}/>) : <EmptyState title="Ingen vurderinger ennå">Registrer dagene dine eller hent målinger fra Garmin. Sammenligninger trenger minst 21 målinger fra de foregående 42 dagene.</EmptyState>}<div className="wrap">{cursor && <Button variant="ghost" onClick={() => setCursor(null)}>Til nyeste</Button>}{resource.data.nextCursor && <Button variant="outline" onClick={() => setCursor(resource.data!.nextCursor)}>Vis eldre vurderinger</Button>}</div></>}</>;
+  async function recalculate() { patterns.reload(); setPending(true); try { const job = await api<JobView>("insights", { method: "POST", body: JSON.stringify({ date }) }); toast.success(job.message ?? "Ny beregning venter på tur. Oppdater visningen om litt."); resource.reload(); } catch (e) { toast.error(e instanceof Error ? e.message : "Kunne ikke starte beregningen. Prøv igjen."); } finally { setPending(false); } }
+  return <>
+    <PageHeading title="Innsikt" description="Observasjoner og mulige sammenhenger fra dagene dine." action={<Button variant="outline" onClick={recalculate} disabled={pending}><RefreshCw data-icon="inline-start"/>{pending ? "Starter …" : "Beregn på nytt"}</Button>}/>
+    {patterns.loading && <Loading />}
+    {patterns.error && <ErrorState message={`Kunne ikke hente sammenligningene. ${patterns.error}`} retry={patterns.reload} />}
+    {patterns.data && <EveningInsightCards data={patterns.data} />}
+    {resource.loading && <Loading/>}{resource.error && <ErrorState message={resource.error} retry={resource.reload}/>} {resource.data && <>{resource.data.insights.length ? resource.data.insights.map(i => <InsightRow key={i.id} insight={i}/>) : <EmptyState title="Ingen daterte vurderinger ennå">Registrer dagene dine eller hent målinger fra Garmin. Daterte vurderinger trenger minst 21 målinger fra de foregående 42 dagene.</EmptyState>}<div className="wrap">{cursor && <Button variant="ghost" onClick={() => setCursor(null)}>Til nyeste</Button>}{resource.data.nextCursor && <Button variant="outline" onClick={() => setCursor(resource.data!.nextCursor)}>Vis eldre vurderinger</Button>}</div></>}
+  </>;
 }

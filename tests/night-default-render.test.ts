@@ -4,7 +4,6 @@ import {it,expect,vi,afterEach} from 'vitest';
 import {EntryForm} from '../src/components/entry-form';
 import type {DayView} from '../src/contracts';
 vi.mock('../src/components/providers',()=>({useSession:()=>({session:{profile:{timeZone:'Europe/Oslo',defaultSleepingArrangement:'shared_bed'}}})}));
-vi.mock('../src/components/text-capture',()=>({TextCapture:()=>null}));
 afterEach(()=>vi.useRealTimers());
 it('shows the synthetic preference as a clean new draft without an unsaved-changes warning',()=>{
  vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-27T10:00:00Z'));

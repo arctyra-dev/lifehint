@@ -1,9 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { EntryForm } from "../src/components/entry-form";
 import type { DailyEntry, DayView } from "../src/contracts";
-vi.mock("../src/components/text-capture", () => ({ TextCapture: () => null }));
 const day: DayView = { date: "2026-10-20", kind: "night", entry: null, metrics: [], activities: [], sleep: null, weather: null, events: [] };
 describe("synthetic sleeping arrangement control", () => {
   it("keeps an unanswered night badge immediately before the place badge even without a title", () => {

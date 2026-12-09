@@ -34,6 +34,8 @@ for (const mobile of [false, true]) test(`optional demographics persist, clear a
   page.on("pageerror", error => errors.push(error.message));
   let writes = 0; page.on("request", request => { if (request.method() === "PATCH" && new URL(request.url()).pathname === "/api/profile") writes++; });
   await page.goto("/settings");
+  const profileSettings = page.getByRole("button", { name: "Profil og utseende", exact: true });
+  await profileSettings.click();
   const birth = page.getByLabel("Fødselsdato", { exact: false }), sex = page.getByRole("combobox", { name: /Biologisk kjønn/ }), save = page.getByRole("button", { name: "Lagre profil", exact: true });
   async function saveProfile() {
     const response = page.waitForResponse(response => new URL(response.url()).pathname === "/api/profile" && response.request().method() === "PATCH");
@@ -47,14 +49,14 @@ for (const mobile of [false, true]) test(`optional demographics persist, clear a
   await saveProfile();
   await expect.poll(async () => (await db`select biological_sex from public.profiles where user_id=${id}`)[0]?.biological_sex).toBe("male");
   await expect.poll(async () => (await db`select default_sleeping_arrangement from public.profiles where user_id=${id}`)[0]?.default_sleeping_arrangement).toBe('alone');
-  await page.reload(); await expect(birth).toHaveValue("2000-10-26"); await expect(sex).toContainText("Mann"); await expect(page.getByText("Alder: 26 år", { exact: true })).toBeVisible();
+  await page.reload(); await profileSettings.click(); await expect(birth).toHaveValue("2000-10-26"); await expect(sex).toContainText("Mann"); await expect(page.getByText("Alder: 26 år", { exact: true })).toBeVisible();
   await page.getByLabel("Navn", { exact: true }).fill("Syntetisk oppdatert profil"); await saveProfile();
-  await page.reload(); await expect(page.getByLabel("Navn", { exact: true })).toHaveValue("Syntetisk oppdatert profil"); await expect(birth).toHaveValue("2000-10-26"); await expect(sex).toContainText("Mann");
+  await page.reload(); await profileSettings.click(); await expect(page.getByLabel("Navn", { exact: true })).toHaveValue("Syntetisk oppdatert profil"); await expect(birth).toHaveValue("2000-10-26"); await expect(sex).toContainText("Mann");
   await expect(defaultSleep).toContainText('Alene');await defaultSleep.click();await page.getByRole('option',{name:'Ikke oppgitt',exact:true}).click();
   await page.getByRole("button", { name: "Fjern fødselsdato", exact: true }).click(); await sex.click(); await page.getByRole("option", { name: "Ikke oppgitt", exact: true }).click(); await saveProfile();
   await expect.poll(async () => (await db`select birth_date,biological_sex from public.profiles where user_id=${id}`)[0]).toEqual({ birth_date: null, biological_sex: null });
   await expect.poll(async () => (await db`select default_sleeping_arrangement from public.profiles where user_id=${id}`)[0]?.default_sleeping_arrangement).toBeNull();
-  await page.reload(); await expect(birth).toHaveValue(""); await expect(sex).toContainText("Ikke oppgitt"); await expect(page.getByText("Alder: Ikke oppgitt", { exact: true })).toBeVisible();
+  await page.reload(); await profileSettings.click(); await expect(birth).toHaveValue(""); await expect(sex).toContainText("Ikke oppgitt"); await expect(page.getByText("Alder: Ikke oppgitt", { exact: true })).toBeVisible();
   const beforeInvalid = writes;
   await birth.fill("9999-12-31"); await save.click();
   expect(await birth.evaluate(node => (node as HTMLInputElement).validity.rangeOverflow)).toBe(true); expect(writes).toBe(beforeInvalid);

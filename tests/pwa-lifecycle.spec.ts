@@ -47,6 +47,7 @@ test("install invitation handles dismissal, acceptance and appinstalled without 
   await browserLifecycleFixture(page);
   await syntheticApi(page);
   await page.goto("/me");
+  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
   await expect(page.getByText("LifeHint som app", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Installer LifeHint", exact: true })).toHaveCount(0);
   await page.evaluate(() => (window as unknown as Window & { inviteInstallation: (outcome: string) => void }).inviteInstallation("dismissed"));
@@ -66,6 +67,7 @@ test("iOS fallback gives truthful instructions and standalone mode is detected",
   await browserLifecycleFixture(page, { ios: true });
   await syntheticApi(page);
   await page.goto("/me");
+  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
   await expect(page.getByText(/På iPhone eller iPad: åpne LifeHint i Safari/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Installer LifeHint", exact: true })).toHaveCount(0);
   await page.evaluate(() => { Object.defineProperty(navigator, "standalone", { configurable: true, value: true }); window.dispatchEvent(new Event("appinstalled")); });
@@ -76,6 +78,7 @@ test("waiting update activates explicitly and never reloads until separately con
   await browserLifecycleFixture(page, { waiting: true });
   await syntheticApi(page);
   await page.goto("/me");
+  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
   await expect(page.getByRole("button", { name: "Aktiver oppdatering", exact: true })).toBeVisible();
   const evidence = ".superpowers/sdd/2026-10-23-lifehint-local-first-draft/ui-evidence";
   mkdirSync(evidence, { recursive: true });
@@ -144,6 +147,7 @@ test("service worker waits for a same-origin activation message and caches only 
 test("a real waiting worker activates only through the explicit control without reloading an unsaved page", async ({ page }) => {
   await syntheticApi(page);
   await page.goto("/me");
+  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
   await expect(page.locator("#display-name")).toHaveValue("Syntetisk PWA-test");
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? ""), { timeout: 20_000 }).toBe("http://localhost:3018/sw.js");

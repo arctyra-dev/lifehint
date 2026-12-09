@@ -86,6 +86,37 @@ describe.skipIf(!url)("worker persisted binding",()=>{
     expect(await db`select id from public.activities where user_id=${owner}`).toHaveLength(1);
     await complete(job);
   });
+  it("links overnight pulse to the owner's stored charts and keeps a later direct sleep average", async () => {
+    const db = getDb();
+    const date = "2026-08-10";
+    const priorChart = "heart_rate:2026-08-09";
+    const currentChart = `heart_rate:${date}`;
+    const otherOwnerChart = "heart_rate:2026-08-08";
+    const sleep = `sleep:${date}`;
+    for (const [userId, docs] of [[owner, [priorChart, currentChart]], [demo, [otherOwnerChart]]] as const) {
+      for (const id of docs) await db`insert into public.raw_records(user_id,source_provider,external_id,data)
+        values(${userId},'garmin',${id},${db.json({ kind: "heart_rate", payload: { synthetic: true } })})`;
+    }
+    const base: NormalizedSyncResult = {
+      metrics: [{ code: "heart_rate_overnight_average", label: "Gjennomsnittspuls under søvn", date, value: 52, unit: "bpm",
+        source: { provider: "garmin", externalId: sleep }, quality: "calculated", rawDependencies: [priorChart, currentChart] }],
+      rawRecords: [{ kind: "sleep", externalId: sleep, localDate: date, payload: { synthetic: true } }],
+      activities: [], sleepSessions: [], warnings: [],
+    };
+    const persist = (result: NormalizedSyncResult) => db.begin(tx => persistGarminTx(tx, owner, result, "Europe/Oslo"));
+    await expect(persist({ ...base, metrics: [{ ...base.metrics[0], rawDependencies: [otherOwnerChart] }] })).rejects.toThrow("MISSING_GARMIN_METRIC_DEPENDENCY");
+    await persist(base);
+    await persist(base);
+    const [before] = await db`select id from public.daily_metrics where user_id=${owner} and external_id=${sleep} and code='heart_rate_overnight_average'`;
+    const links = await db`select r.external_id from public.provenance p join public.raw_records r on r.user_id=p.user_id and r.id=p.raw_record_id
+      where p.user_id=${owner} and p.target_id=${before.id} order by r.external_id`;
+    expect(links.map(link => link.external_id)).toEqual([priorChart, currentChart, sleep]);
+    await persist({ ...base, metrics: [{ ...base.metrics[0], quality: "observed", value: 54, rawDependencies: [] }] });
+    await persist(base);
+    const [after] = await db`select value,data from public.daily_metrics where user_id=${owner} and id=${before.id}`;
+    expect(Number(after.value)).toBe(54);
+    expect(after.data).toMatchObject({ quality: "observed" });
+  });
   it("builds deterministic demo insights once and caches unchanged evidence",async()=>{
     const db=getDb();await db`insert into public.daily_metrics(user_id,date,code,label,value,unit,source,source_provider,external_id,local_time_zone) values(${demo},'2026-10-04','steps','Skritt',1500,'steps','{"provider":"demo"}','demo','synthetic:steps','Europe/Oslo')`;
     let calls=0;vi.stubGlobal("fetch",async()=>{calls++;throw new Error("Unexpected provider");});

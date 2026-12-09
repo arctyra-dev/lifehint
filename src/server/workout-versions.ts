@@ -38,13 +38,19 @@ export async function appendWorkoutVersionTx(tx:Transaction,userId:string,id:str
  await tx`update public.workout_templates set current_version_id=${version.id} where user_id=${userId} and id=${id}`;
 }
 export async function createWorkoutVersion(userId:string,id:string,raw:WorkoutVersionCreateInput):Promise<WorkoutTemplate>{
+ await withUser(userId,tx=>createWorkoutVersionTx(tx,userId,id,raw));
+ return (await getWorkoutTemplate(userId,id)).template;
+}
+export async function createWorkoutVersionTx(tx:Transaction,userId:string,id:string,raw:WorkoutVersionCreateInput):Promise<{versionId:string;revision:number}>{
  const input=workoutVersionCreateSchema.parse(raw),operation=`workout:version:${id}`,fingerprint=createHash("sha256").update(JSON.stringify(input)).digest("hex");
- await withUser(userId,async tx=>{
   const [owner]=await tx`select user_id from public.profiles where user_id=${userId} for update`;if(!owner)throw new HttpError(404,"NOT_FOUND","Kontoen finnes ikke.");
   const [row]=await tx`select t.*,p.archived_at as program_archived_at from public.workout_templates t left join public.workout_programs p on p.user_id=t.user_id and p.id=t.program_id where t.user_id=${userId} and t.id=${id}`;
   if(!row)throw new HttpError(404,"NOT_FOUND","Treningsøkten finnes ikke.");
   const [replay]=await tx`select operation,result from private.request_receipts where user_id=${userId} and request_id=${input.requestId}`;
-  if(replay){if(replay.operation!==operation||replay.result.fingerprint!==fingerprint)throw new HttpError(409,"REQUEST_CONFLICT","Forespørselen er allerede brukt.");return;}
+  if(replay){
+   if(replay.operation!==operation||replay.result.fingerprint!==fingerprint)throw new HttpError(409,"REQUEST_CONFLICT","Forespørselen er allerede brukt.");
+   return {versionId:String(replay.result.versionId??row.current_version_id),revision:Number(replay.result.revision??row.revision)};
+  }
   if(Number(row.revision)!==input.expectedRevision)throw new HttpError(409,"REVISION_CONFLICT","Valget er endret. Hent nyeste versjon før du lagrer.");
   if(row.archived_at||row.program_archived_at)throw new HttpError(400,"TEMPLATE_ARCHIVED","Åpne økten og treningsoppsettet før du lager en ny versjon.");
   const exercises=[];
@@ -58,9 +64,10 @@ export async function createWorkoutVersion(userId:string,id:string,raw:WorkoutVe
   const visible=current.exercise_order?(current.exercise_order as number[]).map(index=>current.exercises[index]):current.exercises;
   const [same]=await tx`select ${tx.json(exercises)}::jsonb=${tx.json(visible)}::jsonb as exercises_unchanged`;
   await appendWorkoutVersionTx(tx,userId,id,{name:input.name,exercises:same.exercises_unchanged?current.exercises:exercises,format:input.format,...(same.exercises_unchanged&&current.exercise_order?{exerciseOrder:current.exercise_order}:{})},"edited");
-  await tx`insert into private.request_receipts(user_id,request_id,operation,result) values(${userId},${input.requestId},${operation},${tx.json({templateId:id,fingerprint})})`;
- });
- return (await getWorkoutTemplate(userId,id)).template;
+  const [saved]=await tx`select current_version_id,revision from public.workout_templates where user_id=${userId} and id=${id}`;
+  const result={versionId:String(saved.current_version_id),revision:Number(saved.revision)};
+  await tx`insert into private.request_receipts(user_id,request_id,operation,result) values(${userId},${input.requestId},${operation},${tx.json({templateId:id,fingerprint,...result})})`;
+  return result;
 }
 export async function listWorkoutProgramVersions(userId:string,id:string,options:{limit?:number;cursor?:string}={}):Promise<{versions:WorkoutProgramVersion[];nextCursor:string|null}>{
  const {limit,cursor}=pageOptions(options);

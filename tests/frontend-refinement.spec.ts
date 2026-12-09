@@ -20,7 +20,7 @@ async function fixture(page: Page) {
     const endpoint = new URL(route.request().url()).pathname.slice(5);
     requests.push(endpoint);
     const data = endpoint === "session" ? { user: { id: profile.userId, email: "synthetic-screen@example.test" }, profile, capabilities: { openai: false, garmin: false, frost: false }, budget: null }
-      : endpoint === "dashboard" ? dashboard
+      : endpoint === "day-context" ? {metrics:dashboard.metrics,insight:dashboard.insight,connections:dashboard.connections}
       : endpoint === "day" ? { ...dashboard, kind: new URL(route.request().url()).searchParams.get("kind"), entry: null, events: [] }
       : endpoint === "places" ? {places: [], stays: []}
         : endpoint === "profile" ? { profile, conditions: [], regimens: [], labResults: [], goals: [], preferences: [], archive: [] }
@@ -30,10 +30,17 @@ async function fixture(page: Page) {
   return requests;
 }
 
+async function expectObservation(page: Page) {
+  const card = page.getByRole("article", { name: dashboard.insight!.title, exact: true });
+  await expect(card.getByRole("heading", { name: dashboard.insight!.title, exact: true })).toBeVisible();
+  await expect(card.getByText(dashboard.insight!.text, { exact: true })).toBeVisible();
+}
+
 test("pointer press gives feedback without breaking dialog or keyboard and reduced-motion use", async ({ page }) => {
   await fixture(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await page.goto("/today");
+  await expectObservation(page);
   const trigger = page.getByRole("button", { name: "Se grunnlaget", exact: true });
   await expect(trigger).toBeVisible();
   await trigger.evaluate(element => element.scrollIntoView({ block: "center" }));
@@ -83,7 +90,7 @@ for (const width of [360, 390, 768, 834, 1024, 1440]) {
       await page.screenshot({ path: `.local/frontend-refinement-evidence/today-${width}-${theme}.png`, fullPage: true });
     }
     await page.goto("/health");
-    await expect(page.getByText("Sykdom, skade og hendelser", { exact: true })).toBeVisible();
+    await expect(page.getByRole("tab", { name: "Hendelser", exact: true })).toBeVisible();
     const content = await page.locator(".health-content").boundingBox();
     await page.getByRole("button", { name: "Legg til tilstand", exact: true }).click();
     const healthDialog = page.getByRole("dialog", { name: "Legg til tilstand", exact: true });
@@ -115,6 +122,7 @@ test("desktop zoom reflow, keyboard dialog, reduced motion and bounded navigatio
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 720, height: 500, deviceScaleFactor: 2, mobile: false });
   await page.emulateMedia({ reducedMotion: "reduce", colorScheme: "light" });
   await page.goto("/today");
+  await expectObservation(page);
   const trigger = page.getByRole("button", { name: "Se grunnlaget", exact: true });
   await trigger.focus();
   await page.keyboard.press("Enter");
@@ -142,11 +150,12 @@ test("desktop zoom reflow, keyboard dialog, reduced motion and bounded navigatio
   await expect(healthTrigger).toBeFocused();
   await page.getByRole("navigation", { name: "Mobilmeny" }).getByRole("link", { name: "I dag", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Natten til i dag", exact: true })).toBeVisible();
+  await expectObservation(page);
   await page.waitForLoadState("networkidle");
   // Development StrictMode may abort and remount each resource once.
-  expect(requests.filter(endpoint => endpoint === "dashboard").length).toBeGreaterThanOrEqual(2);
-  expect(requests.filter(endpoint => endpoint === "dashboard").length).toBeLessThanOrEqual(4);
-  for (const endpoint of ["events", "profile"]) {
+  expect(requests.filter(endpoint => endpoint === "day-context").length).toBeGreaterThanOrEqual(2);
+  expect(requests.filter(endpoint => endpoint === "day-context").length).toBeLessThanOrEqual(4);
+  for (const endpoint of ["profile"]) {
     expect(requests.filter(item => item === endpoint).length).toBeGreaterThanOrEqual(1);
     expect(requests.filter(item => item === endpoint).length).toBeLessThanOrEqual(2);
   }

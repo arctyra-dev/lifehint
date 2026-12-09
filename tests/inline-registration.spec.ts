@@ -64,7 +64,7 @@ async function emptyJournal(page: Page, ambiguous = false) {
     if (input) saved[`${input.date}:${input.kind}`] = { ...input, id: "44444444-4444-4444-8444-444444444444", revision: 1, timeZone: "Europe/Oslo", source: { provider: "manual" }, updatedAt: "2026-10-24T10:00:00Z", createdAt: "2026-10-24T10:00:00Z" };
     const data = input ? saved[`${input.date}:${input.kind}`] : endpoint === "session" ? { user: { id: profile.userId }, profile, capabilities: { openai: true } }
       : endpoint === "places" ? { places: [], stays: [] }
-      : endpoint === "dashboard" ? { metrics: [], connections: [], insight: null }
+      : endpoint === "day-context" ? { metrics: [], connections: [], insight: null }
       : endpoint === "day" ? { date: url.searchParams.get("date"), kind: url.searchParams.get("kind"), entry: saved[`${url.searchParams.get("date")}:${url.searchParams.get("kind")}`] ?? null, metrics: [], sleep: null, activities: [], weather: null, moon: null, events: [], registrationContext: { placeId: null, placeVersionId: null, timeZone: "Europe/Oslo", timeZoneSource: "profile", source: ambiguous ? "ambiguous" : "unknown" } }
       : {};
     await route.fulfill({ json: { data }, headers: { "Cache-Control": "no-store" } });
@@ -89,22 +89,98 @@ test("midnight keeps an unfinished registration on its original date until confi
   await expect(page.locator("#day").getByLabel("Kort notat")).toHaveValue("");
 });
 
-test("conflicting stays require explicit place confirmation before manual or text saving", async ({ page }) => {
+test("today date controls keep night and day centered and protect drafts when switching dates", async ({ page }) => {
+  await page.setViewportSize({ width: 597, height: 900 });
+  await page.clock.setFixedTime(new Date("2026-10-25T12:00:00Z"));
+  await emptyJournal(page);
+  const dates: string[] = [];
+  page.on("request", request => {
+    const url = new URL(request.url());
+    if (url.pathname === "/api/day" && request.method() === "GET") dates.push(`${url.searchParams.get("date")}:${url.searchParams.get("kind")}`);
+  });
+  await page.goto("/today");
+  const nav = page.getByRole("navigation", { name: "Gå til registrering" });
+  const previous = nav.getByRole("button", { name: "Forrige dag" });
+  const next = nav.getByRole("button", { name: "Neste dag" });
+  await expect(next).toBeDisabled();
+  const bounds = await nav.boundingBox();
+  const nightLink = await nav.getByRole("link", { name: "Natt" }).boundingBox();
+  const dayLink = await nav.getByRole("link", { name: "Dag" }).boundingBox();
+  expect(Math.abs((nightLink!.x + dayLink!.x + dayLink!.width) / 2 - (bounds!.x + bounds!.width / 2))).toBeLessThan(2);
+
+  await previous.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "24. oktober", exact: true })).toBeVisible();
+  await expect(previous).toBeFocused();
+  await expect.poll(() => dates).toEqual(expect.arrayContaining(["2026-10-24:night", "2026-10-24:day"]));
+  const note = page.locator("#night").getByLabel("Kort notat");
+  await note.fill("Syntetisk utkast på forrige dato");
+  page.once("dialog", dialog => dialog.dismiss());
+  await next.evaluate(node => (node as HTMLButtonElement).click());
+  await expect(note).toHaveValue("Syntetisk utkast på forrige dato");
+  page.once("dialog", dialog => dialog.accept());
+  await next.evaluate(node => (node as HTMLButtonElement).click());
+  await expect(page.getByRole("heading", { name: "25. oktober", exact: true })).toBeVisible();
+  await expect(next).toBeDisabled();
+  await expect(note).toHaveValue("");
+  await nav.getByRole("link", { name: "Dag" }).click();
+  await expect(page).toHaveURL(/#day$/);
+});
+
+test.describe("touch date navigation", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+
+  test("swipes change dates without blocking vertical scrolling or gesture starts in fields", async ({ page }) => {
+    await page.clock.setFixedTime(new Date("2026-10-25T12:00:00Z"));
+    await emptyJournal(page);
+    await page.goto("/today");
+    await expect(page.locator("#night").getByLabel("Kort notat")).toBeVisible();
+    const client = await page.context().newCDPSession(page);
+    async function swipe(from: { x: number; y: number }, dx: number, dy = 0) {
+      await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+      for (let step = 1; step <= 6; step++) {
+        await client.send("Input.dispatchTouchEvent", {
+          type: "touchMove", touchPoints: [{ x: from.x + dx * step / 6, y: from.y + dy * step / 6 }],
+        });
+      }
+      await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    }
+
+    const heading = page.getByRole("heading", { level: 1 });
+    const headingBox = (await heading.boundingBox())!;
+    const headingY = Math.round(headingBox.y + headingBox.height / 2);
+    await swipe({ x: 80, y: headingY }, 225);
+    await expect(heading).toHaveText("24. oktober");
+    const night = (await page.locator("#night").boundingBox())!;
+    await swipe({ x: 290, y: Math.round(night.y + 8) }, -215);
+    await expect(heading).toHaveText("25. oktober");
+    await swipe({ x: 300, y: headingY }, -225);
+    await expect(heading).toHaveText("25. oktober");
+
+    const field = (await page.locator("#night").getByLabel("Kort notat").boundingBox())!;
+    await swipe({ x: Math.round(field.x + 20), y: Math.round(field.y + field.height / 2) }, 160);
+    await expect(heading).toHaveText("25. oktober");
+    await swipe({ x: 345, y: 690 }, -8, -360);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(100);
+    await expect(heading).toHaveText("25. oktober");
+  });
+});
+
+test("conflicting stays require explicit place confirmation before saving manual edits", async ({ page }) => {
   await emptyJournal(page, true);
   await page.goto("/history/2026-10-22");
   const day = page.locator("#day");
   await expect(day.getByRole("status").filter({ hasText: "Velg sted før registreringen" })).toBeVisible();
-  await expect(day.getByLabel("Beskriv dagen", { exact: true })).toBeVisible();
-  await day.getByLabel("Beskriv dagen").fill("Syntetisk test");
-  await expect(day.getByRole("button", { name: "Fyll ut med KI", exact: true })).toBeDisabled();
+  const note = day.getByLabel("Kort notat", { exact: true });
+  await note.fill("Syntetisk test");
+  await note.blur();
   await day.getByRole("button", { name: /endre sted for dagen$/ }).click();
   await page.getByRole("dialog").getByRole("combobox", { name: "Velg sted", exact: true }).click();
   const savePlace = page.waitForResponse(response => new URL(response.url()).pathname === "/api/day" && response.request().method() === "PUT");
   await page.getByRole("option", { name: "Sted ikke oppgitt", exact: true }).click();
   const response = await savePlace;
   expect(response.ok()).toBe(true);
-  expect(response.request().postDataJSON()).toMatchObject({ date: "2026-10-22", kind: "day", placeId: null });
-  await expect(day.getByLabel("Beskriv dagen")).toHaveValue("Syntetisk test");
-  await expect(day.getByRole("status")).toContainText("Utkastet er ikke lagret ennå.");
-  await expect(day.getByRole("button", { name: "Fyll ut med KI", exact: true })).toBeEnabled();
+  expect(response.request().postDataJSON()).toMatchObject({ date: "2026-10-22", kind: "day", placeId: null, note: "Syntetisk test" });
+  await expect(note).toHaveValue("Syntetisk test");
+  await expect(day.getByRole("status")).toContainText("Lagret");
 });

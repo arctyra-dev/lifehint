@@ -4,6 +4,7 @@ import type { ClinicalRecord, ProfileView } from "@/contracts";
 // Independent, explicitly synthetic records. No private imports or provider calls.
 const syntheticProfile = { userId: "11111111-1111-4111-8111-111111111111", displayName: "Syntetisk profil", timeZone: "Europe/Oslo", isDemo: false, aiConsent: false, autoLog: false, mfaEnabled: false };
 const record = (id: string, kind: string, name: string, extra: Partial<ClinicalRecord> = {}): ClinicalRecord => ({ id, kind, name, notes: "Syntetisk opplysning", source: { provider: "manual" }, revision: 1, ...extra });
+async function expandSection(page:Page,title:string){const trigger=page.getByRole('heading',{name:title,exact:true}).getByRole('button');if(await trigger.getAttribute('aria-expanded')==='false')await trigger.click();}
 
 async function setup(page: Page, initial: ClinicalRecord[] = [], conflict = false, pendingImport?: ClinicalRecord, url = "/health") {
   let records = [...initial]; const writes: Record<string, unknown>[] = [];
@@ -102,6 +103,7 @@ test("a source value matching a slider label still needs explicit confirmation a
 
 test("regimen frequency uses fixed choices and preserves unmatched history on an unrelated edit",async({page})=>{
   const writes=await setup(page,[record("regimen","regimen","Syntetisk radiomedisin",{subtype:"medication",date:"2020-01-01",details:{frequency:"synthetic legacy schedule",intakeTime:"Syntetisk kjent inntak"}})],false,undefined,"/health?section=medications");
+  await expandSection(page,'Medisiner');
   await page.getByRole("button",{name:"Rediger Syntetisk radiomedisin",exact:true}).click();
   let dialog=page.getByRole("dialog");
   await expect(dialog.getByRole("slider",{name:"Hyppighet",exact:true})).toHaveAttribute("aria-valuemax","3");
@@ -208,29 +210,128 @@ test("health sidebar links select sections, survive reload and browser history",
   await page.setViewportSize({ width: 1440, height: 1000 });
   await setup(page, [record("supplement", "regimen", "Syntetisk tilskudd", { subtype: "supplement" }), record("food", "preference", "Syntetisk matvalg", { subtype: "food" })]);
   const menu = page.getByRole("navigation", { name: "Hovedmeny", exact: true });
-  await menu.getByRole("link", { name: "Kosttilskudd", exact: true }).click();
+  await page.goto('/health?section=supplements');
   await expect(page).toHaveURL(/section=supplements/);
   await expect(page.getByRole("tab", { name: "Medisiner og tilskudd", exact: true })).toHaveAttribute("aria-selected", "true");
-  await expect(menu.getByRole("link", { name: "Kosttilskudd", exact: true })).toHaveAttribute("aria-current", "location");
+  await expect(menu.getByRole("link", { name: "Medisiner og tilskudd", exact: true })).toHaveAttribute("aria-current", "location");
   await expect(page.getByRole("heading", { name: "Kosttilskudd", exact: true })).toBeFocused();
-  await menu.getByRole("link", { name: "Matpreferanser", exact: true }).click();
+  await expect(page.getByRole('button',{name:'Kosttilskudd',exact:true})).toHaveAttribute('aria-expanded','true');
+  await expect(page.getByRole('button',{name:'Medisiner',exact:true})).toHaveAttribute('aria-expanded','false');
+  await menu.getByRole("link", { name: "Preferanser", exact: true }).click();
+  await expect(page).toHaveURL(/section=preferences/);
   await expect(page.getByRole("tab", { name: "Preferanser", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.goBack();
   await expect(page.getByRole("tab", { name: "Medisiner og tilskudd", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.reload();
   await expect(page.getByRole("heading", { name: "Kosttilskudd", exact: true })).toBeFocused();
+  await page.goto('/health?section=medications#health-medications');
+  await expect(page.getByRole('heading',{name:'Medisiner',exact:true})).toBeFocused();
+  await expect(page.getByRole('button',{name:'Medisiner',exact:true})).toHaveAttribute('aria-expanded','true');
+  await page.goto('/health?section=medications');
+  await page.reload();
+  const regimenHeading=page.getByRole('heading',{name:'Medisiner og tilskudd',exact:true,level:2});
+  const medicineGroup=page.getByRole('button',{name:'Medisiner',exact:true});
+  await expect(regimenHeading).toBeFocused();
+  await expect(medicineGroup).toHaveAttribute('aria-expanded','false');
+  await expect(page.getByRole('button',{name:'Kosttilskudd',exact:true})).toHaveAttribute('aria-expanded','false');
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await menu.getByRole("link", { name: "Kosttilskudd", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Kosttilskudd", exact: true })).toBeInViewport();
-  await expect(page.getByRole("heading", { name: "Kosttilskudd", exact: true })).toBeFocused();
+  await menu.getByRole("link", { name: "Medisiner og tilskudd", exact: true }).click();
+  await expect(regimenHeading).toBeInViewport();
+  await expect(regimenHeading).toBeFocused();
+  await expect(medicineGroup).toHaveAttribute('aria-expanded','false');
   await menu.getByRole("link", { name: "Hendelser", exact: true }).click();
+  await expect(page.getByRole("tab", { name: "Hendelser", exact: true })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("heading", { name: "Sykdom, skade og hendelser", exact: true })).toBeFocused();
+});
+
+for(const width of [360,390,595,1440])test(`events have their own deep-linked and keyboard-accessible tab at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:950});
+  await setup(page,[],false,undefined,'/health?section=events');
+  const events=page.getByRole('tab',{name:'Hendelser',exact:true}),conditions=page.getByRole('tab',{name:'Tilstander',exact:true});
+  const heading=page.getByRole('heading',{name:'Sykdom, skade og hendelser',exact:true});
+  await expect(events).toHaveAttribute('aria-selected','true');await expect(heading).toBeFocused();
+  await expect(page.getByRole('tabpanel',{name:'Hendelser',exact:true})).toContainText('Sykdom, skade og hendelser');
+  await expect(page.getByRole('region',{name:'Tilstander, allergier og begrensninger',exact:true})).toHaveCount(0);
+  await events.focus();await events.press('Home');await expect(conditions).toHaveAttribute('aria-selected','true');await expect(conditions).toBeFocused();
+  await expect(heading).toHaveCount(0);await expect(page.locator('#health-events')).toHaveCount(0);
+  await conditions.press('ArrowRight');await expect(events).toHaveAttribute('aria-selected','true');await expect(events).toBeFocused();
+  await expect(page).toHaveURL(/section=events/);
+  await page.reload();await expect(heading).toBeFocused();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await page.evaluate(()=>{document.documentElement.style.fontSize='32px';});
+  const tabs=page.getByRole('tablist',{name:'Helseopplysninger',exact:true});await expect(tabs.getByRole('tab')).toHaveCount(6);
+  for(const label of ['Tilstander','Hendelser','Medisiner og tilskudd','Prøvesvar','Mål','Preferanser'])await expect(tabs.getByRole('tab',{name:label,exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('switching to events keeps an unsaved preference draft when navigation is canceled',async({page})=>{
+  await setup(page,[record('food','preference','Syntetisk ulagret preferanse',{subtype:'food'})],true,undefined,'/health?section=food');
+  const card=page.getByRole('article',{name:'Syntetisk ulagret preferanse',exact:true});
+  await card.getByRole('radio',{name:'Unngår',exact:true}).click();await expect(card).toContainText('Valget ditt er beholdt');
+  const preferenceTrigger=page.getByRole('heading',{name:'Matpreferanser',exact:true}).getByRole('button');
+  await preferenceTrigger.click();await expect(card).toBeHidden();await expect(page.getByRole('heading',{name:'Matpreferanser',exact:true})).toBeVisible();
+  await preferenceTrigger.click();await expect(card.getByRole('radio',{name:'Unngår',exact:true})).toHaveAttribute('data-state','on');
+  const events=page.getByRole('tab',{name:'Hendelser',exact:true});
+  page.once('dialog',dialog=>dialog.dismiss());await events.click();
+  await expect(page).toHaveURL(/section=preferences/);await expect(card.getByRole('radio',{name:'Unngår',exact:true})).toHaveAttribute('data-state','on');
+  await expect(page.locator('#health-events')).toHaveCount(0);
+  page.once('dialog',dialog=>dialog.accept());await events.click();
+  await expect(events).toHaveAttribute('aria-selected','true');await expect(page).toHaveURL(/section=events/);
+});
+
+for(const width of [390,1440])test(`health subsections expand independently and retain visible actions at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:950});
+  await setup(page,[record('food','preference','Syntetisk matinnhold',{subtype:'food'}),record('training','preference','Syntetisk treningsinnhold',{subtype:'training'}),record('medicine','regimen','Syntetisk medisininnhold',{subtype:'medication'}),record('supplement','regimen','Syntetisk tilskuddsinnhold',{subtype:'supplement'})],false,undefined,'/health?section=preferences');
+  const preferencesHeading=page.getByRole('heading',{name:'Preferanser',exact:true,level:2});
+  await expect(preferencesHeading).toBeVisible();await expect(preferencesHeading.getByRole('button')).toHaveCount(0);
+  const food=page.getByRole('article',{name:'Syntetisk matinnhold',exact:true}),training=page.getByRole('article',{name:'Syntetisk treningsinnhold',exact:true});
+  await expect(food).toBeHidden();await expect(training).toBeHidden();
+  await expect(page.getByRole('region',{name:'Matpreferanser',exact:true}).getByText('1 opplysning',{exact:true})).toBeVisible();
+  for(const title of ['Matpreferanser','Treningspreferanser'])await expect(page.getByRole('heading',{name:title,exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Legg til matpreferanse',exact:true})).toBeVisible();
+  await expandSection(page,'Matpreferanser');await expandSection(page,'Treningspreferanser');await expect(food).toBeVisible();await expect(training).toBeVisible();
+  await page.getByRole('heading',{name:'Matpreferanser',exact:true}).getByRole('button').click();await expect(food).toBeHidden();await expect(training).toBeVisible();
+  await page.getByRole('tab',{name:'Medisiner og tilskudd',exact:true}).click();
+  const regimensHeading=page.getByRole('heading',{name:'Medisiner og tilskudd',exact:true,level:2});
+  await expect(regimensHeading).toBeVisible();await expect(regimensHeading.getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'Medisiner',exact:true})).toBeVisible();await expect(page.getByRole('heading',{name:'Kosttilskudd',exact:true})).toBeVisible();
+  await expect(page.getByRole('article',{name:'Syntetisk medisininnhold',exact:true})).toBeHidden();
+  await expect(page.getByRole('article',{name:'Syntetisk tilskuddsinnhold',exact:true})).toBeHidden();
+  await expandSection(page,'Kosttilskudd');await expect(page.getByRole('article',{name:'Syntetisk tilskuddsinnhold',exact:true})).toBeVisible();
+  await expandSection(page,'Medisiner');await expect(page.getByRole('article',{name:'Syntetisk medisininnhold',exact:true})).toBeVisible();
+  await expect(page.getByRole('article',{name:'Syntetisk tilskuddsinnhold',exact:true})).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+for(const width of [360,1440])test(`canonical preferences and old subsection links remain usable at ${width}px`,async({page})=>{
+  await page.setViewportSize({width,height:950});
+  await setup(page,[],false,undefined,'/health?section=preferences');
+  const tab=page.getByRole('tab',{name:'Preferanser',exact:true});
+  await expect(tab).toHaveAttribute('aria-selected','true');await expect(page.getByRole('heading',{name:'Preferanser',exact:true})).toBeFocused();
+  await expect(page.locator('main#main').getByRole('link',{name:'Treningsøkter',exact:true})).toHaveCount(0);
+  const conditions=page.getByRole('tab',{name:'Tilstander',exact:true});await conditions.click();
+  await expect(conditions).toHaveAttribute('aria-selected','true');await expect(page).toHaveURL(/section=conditions$/);
+  await tab.click();await expect(tab).toHaveAttribute('aria-selected','true');await expect(page).toHaveURL(/section=preferences$/);
+  for(const [alias,title] of [['food','Matpreferanser'],['training','Treningspreferanser']]){
+    const historyLength=await page.evaluate(()=>window.history.length);
+    await page.goto(`/health?section=${alias}`);await expect(page).toHaveURL(new RegExp(`section=preferences#health-${alias}$`));await expect(tab).toHaveAttribute('aria-selected','true');await expect(page.getByRole('heading',{name:title,exact:true})).toBeFocused();
+    expect(await page.evaluate(()=>window.history.length)).toBe(historyLength+1);
+    if(width===1440){
+      const menu=page.getByRole('navigation',{name:'Hovedmeny',exact:true}),link=menu.getByRole('link',{name:'Preferanser',exact:true});
+      await expect(link).toHaveAttribute('href','/health?section=preferences');await expect(link).toHaveAttribute('aria-current','location');
+      for(const oldLabel of ['Matpreferanser','Treningspreferanser'])await expect(menu.getByRole('link',{name:oldLabel,exact:true})).toHaveCount(0);
+      await link.click();await expect(page).toHaveURL(/section=preferences$/);await expect(page.getByRole('heading',{name:'Preferanser',exact:true})).toBeFocused();
+    }
+  }
 });
 
 test("goal groups use only explicit category metadata and editing categorizes a historical goal", async ({ page }) => {
   const writes = await setup(page, [record("training", "goal", "Syntetisk trening", { details: { goalCategory: "training" } }), record("food", "goal", "Syntetisk kosthold", { details: { goalCategory: "nutrition" } }), record("weight", "goal", "Syntetisk vekt", { details: { goalCategory: "weight" } }), record("legacy", "goal", "Syntetisk mål om trening fra eldre kilde")], false, undefined, "/health?section=goals");
   for (const title of ["Treningsmål", "Kostholdsmål", "Vektmål", "Andre eller ikke kategorisert"]) await expect(page.getByRole("region", { name: title, exact: true })).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Mål',exact:true}).getByRole('button')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Legg til mål',exact:true})).toBeVisible();
   await expect(page.getByRole("region", { name: "Andre eller ikke kategorisert", exact: true })).toContainText("Syntetisk mål om trening fra eldre kilde");
+  await expandSection(page,'Andre eller ikke kategorisert');
   expect(writes).toHaveLength(0);
   await page.getByRole("button", { name: "Rediger Syntetisk mål om trening fra eldre kilde", exact: true }).click();
   const dialog=page.getByRole("dialog");await dialog.getByRole("group", {name:"Måltype",exact:true}).getByRole("radio",{name:"Vektmål",exact:true}).click();
@@ -238,6 +339,24 @@ test("goal groups use only explicit category metadata and editing categorizes a 
   expect(writes[0]).toMatchObject({kind:"goal",goalCategory:"weight",expectedRevision:1});
   await expect(page.getByRole("region", { name: "Vektmål", exact: true })).toContainText("Syntetisk mål om trening fra eldre kilde");
   await page.screenshot({path:".local/health-metadata/goal-groups-desktop.png",fullPage:true});
+});
+
+test('health navigation distinguishes hover for selected and idle tabs in both themes',async({page})=>{
+  await page.setViewportSize({width:1440,height:1000});await setup(page);
+  const tabs=page.getByRole('tablist',{name:'Helseopplysninger',exact:true});
+  for(const theme of ['light','dark']){
+    await page.evaluate(value=>localStorage.setItem('theme',value),theme);await page.reload();
+    await expect(tabs.getByRole('tab',{name:'Tilstander',exact:true})).toHaveAttribute('aria-selected','true');
+    for(const label of ['Tilstander','Hendelser','Medisiner og tilskudd','Prøvesvar','Mål','Preferanser']){
+      const tab=tabs.getByRole('tab',{name:label,exact:true});await page.getByRole('heading',{name:'Helseprofil',exact:true}).hover();
+      const resting=await tab.evaluate(node=>{const style=getComputedStyle(node);return `${style.backgroundColor}|${style.borderTopColor}`;});
+      await tab.hover();
+      await expect.poll(()=>tab.evaluate(node=>{const style=getComputedStyle(node);return `${style.backgroundColor}|${style.borderTopColor}`;})).not.toBe(resting);
+    }
+  }
+  await page.emulateMedia({reducedMotion:'reduce'});
+  const selected=tabs.getByRole('tab',{name:'Tilstander',exact:true});await expect(selected).toHaveCSS('transition-duration','0s');
+  await selected.focus();await selected.press('ArrowRight');await expect(tabs.getByRole('tab',{name:'Hendelser',exact:true})).toBeFocused();
 });
 
 test("preference badges save attitude and priority independently without changing clinical text",async({page})=>{
@@ -278,6 +397,8 @@ test("a pending preference badge cannot open a full editor that a later response
 test("direct health links and tabs share state without hiding record values or notes", async ({ page }) => {
   await setup(page, [record("lab", "lab", "Syntetisk detaljert prøve", { value: 0, operator: "<", unit: "syntetisk enhet", date: "2026-10-01", notes: "Syntetisk første avsnitt.\n\nSyntetisk andre avsnitt." })], false, undefined, "/health?section=labs");
   const card = page.getByRole("article", { name: "Syntetisk detaljert prøve", exact: true });
+  await expect(card).toBeHidden();
+  await expandSection(page,'Uten gruppe');
   await expect(card.getByRole("heading", { name: "Syntetisk detaljert prøve", exact: true })).toBeVisible();
   await expect(card).toContainText("< 0 syntetisk enhet");
   await expect(card).toContainText("Syntetisk andre avsnitt.");
@@ -298,12 +419,15 @@ test("health cards and navigation remain readable across mobile, desktop and the
       const card = page.getByRole("article", { name: "Syntetisk opplysning med en lengre overskrift for layoutkontroll", exact: true });
       await expect(card).toBeVisible();
       await expect(card.getByText("Kilde og historikk", { exact: true })).toHaveCount(0);
-      const bounds = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, overflow: [...document.querySelectorAll(".clinical-card, .clinical-card button, .health-tabs, .health-subnav a")].filter(element => { const rect = element.getBoundingClientRect(); return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1); }).length }));
+      const bounds = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, overflow: [...document.querySelectorAll('.clinical-card, .clinical-card button, .health-content [role="tablist"], .health-subnav a')].filter(element => { const rect = element.getBoundingClientRect(); return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1); }).length }));
       expect(bounds.scroll).toBeLessThanOrEqual(bounds.width); expect(bounds.overflow).toBe(0);
       await page.screenshot({ path: `.local/health-ui-refinement/health-${width}-${theme}.png`, fullPage: false });
       if (width === 1440) {
         const tabs = page.getByRole("tablist", { name: "Helseopplysninger" });
         await tabs.getByRole("tab", { name: "Tilstander", exact: true }).focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(tabs.getByRole("tab", { name: "Hendelser", exact: true })).toBeFocused();
+        await expect(tabs.getByRole("tab", { name: "Hendelser", exact: true })).toHaveAttribute("aria-selected", "true");
         await page.keyboard.press("ArrowRight");
         await expect(tabs.getByRole("tab", { name: "Medisiner og tilskudd", exact: true })).toBeFocused();
         await expect(tabs.getByRole("tab", { name: "Medisiner og tilskudd", exact: true })).toHaveAttribute("aria-selected", "true");
@@ -316,7 +440,7 @@ test("health cards and navigation remain readable across mobile, desktop and the
   expect(errors).toEqual([]);
 });
 
-test("all five health tabs create and edit typed records with unknown dates and units", async ({ page }) => {
+test("all five health record tabs create and edit typed records with unknown dates and units", async ({ page }) => {
   const writes = await setup(page);
   await expect(page.getByRole("heading", { name: "Helseprofil", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Arkiv", exact: true })).toHaveCount(0);
@@ -338,6 +462,10 @@ test("all five health tabs create and edit typed records with unknown dates and 
     await dialog.getByRole("button", { name: "Lagre opplysning", exact: true }).click();
     await expect(dialog).toHaveCount(0);
     expect(writes.at(-1)).toMatchObject({ name, kind, ...(kind==="condition"||kind==="regimen"?{}:{date:null}), ...(subtype ? { subtype } : {}) });
+    if(kind==='lab')await expandSection(page,'Uten gruppe');
+    if(kind==='goal')await expandSection(page,'Andre eller ikke kategorisert');
+    const subsection={medication:'Medisiner',supplement:'Kosttilskudd',food:'Matpreferanser',training:'Treningspreferanser'};
+    if(subtype)await expandSection(page,subsection[subtype as keyof typeof subsection]);
     await page.getByRole("button", { name: `Rediger ${name}`, exact: true }).click();
     await page.getByRole("dialog").getByLabel("Notat", { exact: true }).fill("Syntetisk retting");
     await page.getByRole("dialog").getByRole("button", { name: "Lagre opplysning", exact: true }).click();
@@ -355,6 +483,7 @@ test("retired review information has no section or navigation entry", async ({ p
   await expect(page.getByText("Syntetisk treningsplan", {exact:true})).toHaveCount(0);
   await expect(page.getByRole("link", {name:"Til gjennomgang",exact:true})).toHaveCount(0);
   await page.getByRole("tab", { name: "Prøvesvar", exact: true }).click();
+  await expandSection(page,'Uten gruppe');
   await expect(page.getByText("Syntetisk allergiprøve", { exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Tilstander", exact: true }).click();
   await expect(page.getByText("Syntetisk allergiprøve", { exact: true })).toHaveCount(0);
@@ -363,6 +492,7 @@ test("retired review information has no section or navigation entry", async ({ p
 test("conflict keeps the local draft while latest version is fetched separately", async ({ page }) => {
   const writes = await setup(page, [record("goal", "goal", "Syntetisk mål", {details:{goalCategory:"training"}})], true);
   await page.getByRole("tab", { name: "Mål", exact: true }).click();
+  await expandSection(page,'Treningsmål');
   await page.getByRole("button", { name: "Rediger Syntetisk mål", exact: true }).click();
   const dialog = page.getByRole("dialog"); await dialog.getByLabel("Notat", { exact: true }).fill("Mitt syntetiske utkast");
   await dialog.getByRole("radio",{name:"Vektmål",exact:true}).click();
@@ -400,12 +530,14 @@ test("retired unclassified entries cannot create a new review draft",async({page
 test("numeric zero stays numeric and a known unknown dose is not filled from a legacy value", async ({ page }) => {
   const writes = await setup(page, [record("zero", "lab", "Syntetisk nullverdi", { value: 0, operator: "<", unit: null }), record("unknown", "regimen", "Syntetisk ukjent dose", { subtype: "medication", value: 99, details: { dose: null } })]);
   await page.getByRole("tab", { name: "Prøvesvar", exact: true }).click();
+  await expandSection(page,'Uten gruppe');
   await page.getByRole("button", { name: "Rediger Syntetisk nullverdi", exact: true }).click();
   await expect(page.getByRole("dialog").getByLabel("Verdi", { exact: true })).toHaveValue("0");
   await page.getByRole("dialog").getByLabel("Notat", { exact: true }).fill("Syntetisk retting");
   await page.getByRole("dialog").getByRole("button", { name: "Lagre opplysning", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0); expect(writes[0]).toMatchObject({ value: 0, unit: null, operator: "<" });
   await page.getByRole("tab", { name: "Medisiner og tilskudd", exact: true }).click();
+  await expandSection(page,'Medisiner');
   await page.getByRole("button", { name: "Rediger Syntetisk ukjent dose", exact: true }).click();
   await expect(page.getByRole("dialog").getByLabel("Dose", { exact: true })).toHaveValue("");
   await page.getByRole("dialog").getByLabel("Notat", { exact: true }).fill("Syntetisk merknad");
@@ -418,6 +550,7 @@ test("a changed source proposal is visible and requires explicit review before r
   const review = page.getByRole("region", { name: "Opplysninger til gjennomgang", exact: true });
   await expect(review).toHaveCount(0);
   await page.getByRole("tab",{name:"Mål",exact:true}).click();
+  await expandSection(page,'Andre eller ikke kategorisert');
   await page.getByRole("button", { name: "Rediger Syntetisk rettet mål", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog.getByRole("region", { name: "Forslag fra ny kildeinnlesing", exact: true })).toContainText("Syntetisk ny kildeverdi");
@@ -434,7 +567,7 @@ test('long source proposal remains intact and fits the mobile editor',async({pag
   const longText=`Syntetisk kildebeskrivelse\n\n${'syntetisk'.repeat(100)}`;
   await page.setViewportSize({width:390,height:844});
   await setup(page,[record('long','goal','Syntetisk langt mål',{needsReview:true})],false,record('long','goal','Syntetisk kildeforslag',{notes:longText}));
-  await page.getByRole('tab',{name:'Mål',exact:true}).click();await page.getByRole('button',{name:'Rediger Syntetisk langt mål'}).click();
+  await page.getByRole('tab',{name:'Mål',exact:true}).click();await expandSection(page,'Andre eller ikke kategorisert');await page.getByRole('button',{name:'Rediger Syntetisk langt mål'}).click();
   const proposal=page.getByRole('region',{name:'Forslag fra ny kildeinnlesing'});
   await expect(proposal.locator('p').filter({hasText:'Syntetisk kildebeskrivelse'})).toHaveText(longText);
   expect(await proposal.evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);

@@ -3,7 +3,8 @@ import type { Activity, Metric, SleepSession } from "../contracts";
 /** No adapter retries. The durable worker is the sole retry owner, including 429. */
 export interface ProviderOptions { fetch?: typeof fetch; now?: () => Date; signal?: AbortSignal }
 export interface RawRecord { kind: string; externalId: string; payload: unknown; observedAt?: string; localDate?: string; timeZone?: string }
-export interface NormalizedSyncResult { metrics: Metric[]; sleepSessions: SleepSession[]; activities: Activity[]; rawRecords: RawRecord[]; cursor?: unknown; warnings: string[] }
+export interface NormalizedMetric extends Metric { rawDependencies?: readonly string[] }
+export interface NormalizedSyncResult { metrics: NormalizedMetric[]; sleepSessions: SleepSession[]; activities: Activity[]; rawRecords: RawRecord[]; cursor?: unknown; warnings: string[] }
 export class ProviderError extends Error {
   constructor(public readonly provider: string, public readonly status: number, public readonly retryAfterSeconds: number | null = null, public readonly code = "provider_error") {
     super(`${provider}: ${code} (${status})`); this.name = "ProviderError";

@@ -38,6 +38,8 @@ export function healthRecordFacts(record: ClinicalRecord): HealthRecordFact[] {
   }else if(record.value!==null&&record.value!==undefined&&record.value!==""){
     facts.push({key:"value",label:record.kind==="lab"?"Resultat":"Verdi",value:`${record.operator?`${record.operator} `:""}${String(record.value)}${record.unit?` ${record.unit}`:record.kind==="lab"?" · enhet ukjent":""}`});
   }
+  const referenceRange = record.kind === "lab" ? text(record.referenceRange) : "";
+  if (referenceRange) facts.push({ key: "referenceRange", label: "Referanseområde", value: referenceRange });
   return facts;
 }
 

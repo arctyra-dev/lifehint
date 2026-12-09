@@ -8,8 +8,10 @@ export const labGroupOrderSchema=z.object({groupIds:ids,expectedOrder:ids,reques
 export type LabGroupCreateInput=z.infer<typeof labGroupCreateSchema>;
 export type LabGroupRenameInput=z.infer<typeof labGroupRenameSchema>;
 export type LabGroupOrderInput=z.infer<typeof labGroupOrderSchema>;
-export function reorderLabGroups(ids:readonly string[],moved:string,target:string):string[]{
- const result=[...ids],from=result.indexOf(moved),to=result.indexOf(target);
- if(from<0||to<0||from===to)return result;
- result.splice(from,1);result.splice(to,0,moved);return result;
+export function reorderLabGroups(ids:readonly string[],moved:string,target:string,visibleIds:readonly string[]=ids):string[]{
+ const visible=new Set(visibleIds),result=ids.filter(id=>visible.has(id)),from=result.indexOf(moved),to=result.indexOf(target);
+ if(from<0||to<0||from===to)return [...ids];
+ result.splice(from,1);result.splice(to,0,moved);
+ let index=0;
+ return ids.map(id=>visible.has(id)?result[index++]:id);
 }

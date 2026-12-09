@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Metric, SourceRef } from "../contracts";
-import { emptySync, nonnegative, ProviderError, request, utcTimestamp, validDate, type NormalizedSyncResult, type ProviderOptions } from "./types";
+import { emptySync, nonnegative, ProviderError, request, utcTimestamp, validDate, type NormalizedSyncResult, type ProviderOptions, type RawRecord } from "./types";
 
 const BASE = "https://personal.connectapi.garmin.com";
 const recordSchema = z.record(z.string(), z.unknown());
@@ -32,6 +32,111 @@ function metric(result: NormalizedSyncResult, code: string, label: string, value
   const normalized = nonnegative(value);
   result.metrics.push({ code, label, value: normalized, unit, date, source: ref, quality: normalized === null ? "missing_or_invalid" : "observed" });
 }
+
+const fieldsOrEmpty = (value: unknown) => recordSchema.safeParse(value).data ?? {};
+const calendarDate = (value: unknown) => typeof value === "string" ? value : fieldsOrEmpty(value).localDate;
+const timestamp = (value: unknown) => utcTimestamp(value && typeof value === "object" ? fieldsOrEmpty(value).date : value);
+const positive = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
+const score = (value: unknown) => typeof value === "number" && value >= 0 && value <= 100 ? value : null;
+
+export function garminWeightKilograms(value: unknown): number | null {
+  const weight = nonnegative(value);
+  if (weight === null || weight < 1_000) return weight;
+
+  // DateWeightDTO documents kilograms. The Personal weight-range endpoint
+  // also sends integer grams, with no unit field, on a disjoint body-weight scale.
+  if (!Number.isSafeInteger(weight) || weight >= 1_000_000) return null;
+  return weight / 1_000;
+}
+
+const heartRateDescriptors = z.array(z.object({ index: z.number().int().nonnegative(), key: z.string() }));
+function heartRateSamples(data: Record<string, unknown>): Map<string, number> {
+  const samples = new Map<string, number>();
+  const descriptors = heartRateDescriptors.safeParse(data.heartRateValueDescriptors).data ?? [];
+  const timeIndex = descriptors.find(descriptor => descriptor.key === "timestamp")?.index;
+  const rateIndex = descriptors.find(descriptor => descriptor.key === "heartrate")?.index;
+  if (timeIndex === undefined || rateIndex === undefined || timeIndex === rateIndex || !Array.isArray(data.heartRateValues)) return samples;
+
+  const start = timestamp(data.startTimestampGMT);
+  const end = timestamp(data.endTimestampGMT);
+  for (const row of data.heartRateValues) {
+    if (!Array.isArray(row)) continue;
+    const at = timestamp(row[timeIndex]);
+    const rate = positive(row[rateIndex]);
+    if (!at || rate === null || (start && at < start) || (end && at > end)) continue;
+    samples.set(at, rate);
+  }
+  return samples;
+}
+
+function meanHeartRate(rates: number[]): number | null {
+  return positive(rates.reduce((sum, rate) => sum + rate, 0) / rates.length);
+}
+
+function datedGarminPayload(raw: RawRecord) {
+  if (!raw.localDate || raw.externalId !== `${raw.kind}:${raw.localDate}`) return null;
+  const date = z.iso.date().safeParse(raw.localDate).data;
+  const data = fieldsOrEmpty(raw.payload);
+  return date && calendarDate(data.calendarDate) === date ? { date, data } : null;
+}
+
+/** Additional readings shared by regular sync and replay of already stored payloads. */
+export function garminAdditionalMetrics(raw: RawRecord, now: string): Metric[] {
+  const dated = datedGarminPayload(raw);
+  if (!dated) return [];
+  const { date, data } = dated;
+  const readings: Metric[] = [];
+  const ref = source(raw.externalId, now);
+  const add = (code: string, label: string, value: number | null, unit: string, quality = "observed") => {
+    if (value !== null) readings.push({ code, label, value, unit, date, source: ref, quality });
+  };
+  if (raw.kind === "summary") {
+    add("body_battery_overnight_charged", "Body Battery ladet under søvn", score(data.bodyBatteryDuringSleep), "score");
+  } else if (raw.kind === "sleep") {
+    const restlessness = fieldsOrEmpty(fieldsOrEmpty(data.sleepScores).restlessness);
+    add("stress_overnight", "Stress under søvn", score(data.avgSleepStress), "score");
+    add("heart_rate_overnight_average", "Gjennomsnittspuls under søvn", positive(data.avgHeartRate), "bpm");
+    add("sleep_restlessness_score", "Uro under søvn", restlessness.qualifierKey === "INVALID" ? null : score(restlessness.value), "score");
+  } else if (raw.kind === "heart_rate") {
+    add("heart_rate_daily_average", "Gjennomsnittspuls", meanHeartRate([...heartRateSamples(data).values()]), "bpm", "calculated");
+  }
+  return readings;
+}
+
+/** Average recorded pulse samples within the confirmed sleep window when Garmin supplies no sleep average. */
+export function garminOvernightPulse(sleep: RawRecord, heartRates: readonly RawRecord[], now: string): (Metric & { rawDependencies: string[] }) | null {
+  if (sleep.kind !== "sleep") return null;
+  const datedSleep = datedGarminPayload(sleep);
+  if (!datedSleep || positive(datedSleep.data.avgHeartRate) !== null) return null;
+
+  const { date, data } = datedSleep;
+  const start = timestamp(data.sleepStartTimestampGMT);
+  const end = timestamp(data.sleepEndTimestampGMT);
+  if (!start || !end || end <= start) return null;
+
+  const previous = new Date(`${date}T00:00:00Z`);
+  previous.setUTCDate(previous.getUTCDate() - 1);
+  const previousDate = previous.toISOString().slice(0, 10);
+  const samples = new Map<string, { rate: number; externalId: string }>();
+  for (const chartDate of [previousDate, date]) {
+    const raw = heartRates.find(chart => chart.kind === "heart_rate" && chart.localDate === chartDate);
+    const chart = raw && datedGarminPayload(raw);
+    if (!chart) continue;
+    for (const [at, rate] of heartRateSamples(chart.data)) {
+      if (start <= at && at < end) samples.set(at, { rate, externalId: raw.externalId });
+    }
+  }
+
+  const recorded = [...samples.values()];
+  const value = meanHeartRate(recorded.map(sample => sample.rate));
+  if (value === null) return null;
+  return {
+    code: "heart_rate_overnight_average", label: "Gjennomsnittspuls under søvn", value, unit: "bpm", date,
+    source: source(sleep.externalId, now), quality: "calculated",
+    rawDependencies: [...new Set(recorded.map(sample => sample.externalId))],
+  };
+}
+
 /** Endpoint field names and units from Garmin Connect Personal API OpenAPI 1.0.0. */
 export async function fetchGarminDay(token: string, date: string, options: ProviderOptions = {}): Promise<NormalizedSyncResult> {
   validDate(date);
@@ -52,7 +157,8 @@ export async function fetchGarminDay(token: string, date: string, options: Provi
     }
     if (payload === null) { result.warnings.push(`${kind}: unavailable`); continue; }
     const externalId = `${kind}:${date}`; const ref = source(externalId, now);
-    result.rawRecords.push({ kind, externalId, payload, localDate: date });
+    const raw: RawRecord = { kind, externalId, payload, localDate: date };
+    result.rawRecords.push(raw);
     if (kind === "weight") {
       // Range responses include neighboring weights/averages for graph context.
       // Only the requested day's actual measurements are observations.
@@ -63,14 +169,16 @@ export async function fetchGarminDay(token: string, date: string, options: Provi
         if(localDate!==date){result.warnings.push("weight: date_mismatch; raw response retained without normalized observations");continue;}
         const at = utcTimestamp(item.timestampGMT);
         if (!at) { result.warnings.push("weight: missing measurement timestamp"); continue; }
-        metric(result, "weight", "Vekt", item.weight, "kg", localDate, source(`weight:${at}`, now));
+        metric(result, "weight", "Vekt", garminWeightKilograms(item.weight), "kg", localDate, source(`weight:${at}`, now));
         result.rawRecords.push({ kind: "weight_measurement", externalId: `weight:${at}`, payload: item, localDate, observedAt: at });
       }
       continue;
     }
     const data = object(payload);
-    const dataDate = typeof data.calendarDate === "string" ? validDate(data.calendarDate) : date;
+    const responseDate = calendarDate(data.calendarDate);
+    const dataDate = typeof responseDate === "string" ? validDate(responseDate) : date;
     if (dataDate !== date) throw new ProviderError("garmin", 200, null, "date_mismatch");
+    result.metrics.push(...garminAdditionalMetrics(raw, now));
     if (kind === "summary") {
       const fields: [string, string, string, keyof typeof data][] = [
         ["steps", "Skritt", "steps", "totalSteps"], ["stress", "Stress", "score", "averageStressLevel"],
@@ -88,7 +196,6 @@ export async function fetchGarminDay(token: string, date: string, options: Provi
       metric(result, "sleep_score", "Søvnscore", overall.value, "score", date, ref);
     } else if (kind === "hrv") {
       const summary = data.hrvSummary ? object(data.hrvSummary) : {};
-      const raw = result.rawRecords[result.rawRecords.length - 1];
       let actualDate: string;
       try { actualDate = validDate(z.string().parse(summary.calendarDate)); }
       catch {

@@ -12,7 +12,7 @@
     "dev:web": "tsx scripts/dev.ts --web-only",
     "dev:worker": "node --conditions=react-server --import tsx scripts/worker.ts",
     "build": "next build",
-    "start": "next start --hostname localhost --port 3008",
+    "start": "tsx scripts/dev.ts --preview",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",

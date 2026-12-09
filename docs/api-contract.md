@@ -11,10 +11,11 @@ JSON /api routes return {data:T} or {error:{code,message,details?}}; export and 
 | auth/mfa/enroll | POST | {id,qrCode,secret} (sensitive, no logging) |
 | auth/mfa/verify | POST {factorId,code} | {verified:true} |
 | dashboard | GET [?date=YYYY-MM-DD] | DashboardView |
-| day | GET ?date=YYYY-MM-DD&kind=day|night | DayView |
+| day-context | GET [?date=YYYY-MM-DD] | DayContextView: canonical metrics, one saved current insight and connection status for the authenticated owner/date; invalid/future dates rejected, no provider calls or journal detail reads |
+| day | GET ?date=YYYY-MM-DD&kind=day\|night | DayView. A matching Garmin rolling HRV reading can include Garmin's same-date status and personal normal range in `garminHrv`. |
 | day | PUT EntryInput | DailyEntry |
 | day/undo | POST {entryId,revision,requestId} | {undone:true} |
-| history | GET ?from=YYYY-MM-DD&to=YYYY-MM-DD | {days:DayView[]} |
+| history | GET ?from=YYYY-MM-DD&to=YYYY-MM-DD[&view=trends][&source=garmin\|manual\|sheet\|prototype\|demo\|met\|frost] | {days:DayView[]}. The trends view projects owner-scoped metrics, sleep and self-reported ratings without per-day weather or journal detail reads. The night-to trend can include Garmin's same-date personal HRV range in `garminHrv` when it matches the rolling HRV metric. Optional source filtering applies before selecting canonical trend values. |
 | events | GET / POST {type,title,startDate,endDate?,notes,symptoms?} | {events:HealthEvent[]} / HealthEvent |
 | places | GET / POST placeInputSchema | {places:Place[],stays:Stay[]} / Place |
 | places/:id | PATCH partial place input or {archived:true} | Place |
@@ -35,14 +36,39 @@ JSON /api routes return {data:T} or {error:{code,message,details?}}; export and 
 | health-records/:id | PATCH typed HealthRecordInput + expectedRevision + reviewedImportConflict? | ClinicalRecord; 409 preserves the other session's edit; import conflict remains pending without explicit review |
 | health-records/:id | PATCH {operation:"preference-metadata",expectedRevision,preferenceStance?,preferencePriority?} | Owner-scoped preference metadata only; at least one explicit value, unchanged clinical fields/source/review/import proposal and a new audited revision. 409 retains the client's choice for explicit comparison. |
 | insights | GET ?from=&to=&limit=&cursor= / POST {date} | InsightListPage / JobView (202) |
+| insight-patterns | GET | EveningInsights, a current owner-only comparison over the last 90 local dates |
 | insights/:id | GET | Insight (current or historical, owner only) |
 | insights/:id/versions | GET ?limit=&cursor= | InsightListPage (all snapshots for the same date, owner only) |
 | export | GET (recent identity) | private downloadable JSON (not envelope) |
 | account | DELETE {confirmation:DELETE} (recent identity) | {deleted:true} |
 
+## Lokal WebMCP-pilot
+
+LifeHint registrerer WebMCP-verktøy automatisk etter innlogging når appen åpnes lokalt i en kompatibel nettleser. Listen omfatter lesing og tilgjengelige endringer i Dagbok, Trening og Helse. Nettleseren fornyer fullmakten i bakgrunnen. Kall krever appens vanlige autentisering, gjeldende MFA og en aktiv fullmakt for samme bruker og innloggingsøkt. Svar bruker `Cache-Control: private, no-store`.
+
+| Rute | Metode og innhold | Resultat |
+| --- | --- | --- |
+| `agent-tools/connect` | POST | Henter og fornyer fullmakten og verktøykatalogen for den innloggede økten. |
+| `agent-tools/call` | POST `{grantId,name,input}` | `{status:"completed",data}`, `{status:"needs_review",data}`, `{status:"queued",data}` eller vanlig API-feil. |
+| `agent-tools/activity` | GET | Inntil 20 metadataoppføringer som er nyere enn 30 dager. |
+| `agent-tools/health-proposals` | GET | Ventende kliniske forslag med før- og etterverdier og utløp. |
+| `agent-tools/health-proposals/:id/approve` eller `/reject` | POST | Behandler forslaget. Godkjenning krever en separat, nylig autentisert økt opprettet etter forslaget. |
+
+Dagbokskriving tar eksplisitte notater, vurderinger, faktorer, selvrapporterte symptomer og soveforhold for natten. Endringer bruker `expectedRevision` og `requestId`. Utelatte felt beholdes. Oppgitte faktor- og symptomlister erstatter hele listen, og en tom liste fjerner alle oppføringene i feltet. Angre krever at samme agentfullmakt lagret den aktuelle revisjonen. Eksport tar med agentmetadata uten sesjons-ID-er, fullmakts-ID-er eller innholdsfingeravtrykk.
+
+Treningsverktøyene leser oppsett, økter, gjennomføringer, øvelsesbibliotek og Garmin-aktiviteter. De kan opprette og endre oppsett, økter og gjennomføringer, endre rekkefølge, arkivere og knytte til Garmin-aktiviteter. Helseverktøyene leser helseopplysninger, hendelser og prøvegrupper. Agenten kan lagre mål, preferanser og grunnopplysninger om hendelser. Kliniske opplysninger og detaljerte hendelsesendringer går til gjennomgang. Bare eieren kan godkjenne. Forslag utløper etter ti minutter og behandles mot samme eier og revisjon som forhåndsvisningen.
+
+`list_workout_versions` og `compare_workout_versions` viser tidligere øktinnhold. `create_workout_version` lagrer nye øvelser, sett, belastning eller format som en ny versjon. `update_workout_execution` kan oppdatere utførte øvelser innenfor gjennomføringens opprinnelige øktversjon. `create_exercise` bruker det delte øvelsesbiblioteket og krever eksplisitt `share:true`.
+
+`create_lab_group`, `rename_lab_group` og `reorder_lab_groups` gjenbruker revisjons- og rekkefølgekontrollene fra Helse. `get_health_event_metrics` henter tilgjengelige Garmin-målinger fra hendelsens datointervall.
+
+`list_insights`, `get_insight`, `list_insight_versions` og `get_insight_patterns` leser observasjoner, versjoner, målegrunnlag og sammenligninger fra Innsikt. `start_sync` kølegger Garmin- eller værarbeid med appens eksisterende synkroniseringsregler. `get_sync_status` viser datadekning og jobbfremdrift for kilden, og `get_job` viser én jobb fra dens ID. Synkronisering med eksterne tjenester er sperret for demokontoer.
+
 404/503 when an external integration is unavailable is a real error, not demo fallback. Demo users always use fixture providers and cannot make live provider calls. Real-user startup without a configured key must display actual disconnected status.
 
 InsightListPage contains `insights: InsightListItem[]` and `nextCursor: string | null`. Lists default to 20 rows and accept 1–50. Follow the opaque cursor with the same date filters; ordering is date, version and ID descending. Ordinary lists include only current snapshots. Summary text is limited to 1000 characters and titles to 200; metrics, source references and input snapshots are fetched only through detail. Version history groups by date because snapshots have no stable identity across recomputations. Foreign and missing detail IDs both return 404. All responses remain private/no-store. Dashboard selects one current snapshot directly in SQL.
+
+`EveningInsights` returns the comparison rule version, window boundaries, coverage counts and qualifying comparison groups with medians and night-to dates. The current response is computed from the authenticated owner's Garmin sleep and overnight HRV and date-aligned journal entries. A missing factor stays unknown. It is private/no-store and refreshes as the underlying data changes.
 
 DayView adds `registrationContext` (placeId, placeVersionId, timeZone, timeZoneSource, source) and applicable confirmed `stays`. Context source is entry/stay/default/unknown/ambiguous; timezone source is place/profile/legacy_fallback. DailyEntry exposes its frozen timezone and place version. EntryInput optionally submits an owned placeVersionId, never an authoritative timezone. Explicit null location remains unknown. New default suggestions are persisted only through an explicit save. Place adds `isDefault` and optional geocoding provenance (`photon` for new searches, `mapbox` accepted for existing places); Photon featureId is the OSM type/id pair (e.g. `R:123456789`). POST/PATCH accepts `isDefault` and updates the profile's read-only `defaultPlaceId` atomically. Client place timeZone is a legacy compatibility field; coordinates determine authoritative timezone. Profile timezone writes are a legacy fallback only when no default place exists; the UI does not expose them. Search/preview endpoints require normal authentication/MFA and reject demo live calls. Photon search has no credential dependency and never falls back to Mapbox; optional Static Images previews alone use server-only MAPBOX_ACCESS_TOKEN. Text captures freeze the selected original context and preserve it across later default/place edits.
 
@@ -57,7 +83,7 @@ HealthRecordInput uses kind condition/regimen/lab/goal/preference/archive, name,
 - `POST /api/events` accepts existing type/title/startDate/endDate/notes/symptoms plus factors/actions and optional UUID requestId. Interactive clients always send requestId. An identical retry returns the original result; reusing an ID with a different payload is a conflict.
 - `PATCH /api/events/:id` accepts the complete event editor payload, positive expectedRevision and required UUID requestId. Wrong owner is not found; stale revision is 409. Retries replay the saved receipt. No-op edits do not create revisions. Original source identity is retained.
 - Validation: real calendar dates, end >= start, nonfuture start in owner's profile timezone; title <=200, notes <=8000, <=40 symptoms, <=80 factors, <=40 actions; action title <=200 and details <=2000. Duplicate symptom/factor codes or normalized labels and duplicate action IDs are rejected. Symptom severity is nullable 1–5; legacy unknown scales stay in notes.
-- Health-record create/edit accepts nullable severity (condition), frequency and startedOn/stoppedOn (condition/regimen). Canonical dates must be valid and ordered. Omission preserves a field; explicit null clears it. Original import details, source identity, audit history and concurrency checks remain server-owned.
+- Health-record create/edit accepts nullable severity (condition), frequency and startedOn/stoppedOn (condition/regimen). Lab records accept an optional nullable `referenceRange` independently of the measured value, operator, and unit. Canonical dates must be valid and ordered. Omission preserves a field, and explicit null clears it. Original import details, source identity, audit history and concurrency checks remain server-owned.
 - `ProfileView` clinical rows may expose server-derived `reviewedMapping` for approved symptom catalog/event mappings. Editable import metadata cannot supply this projection. Reviewed reconciliation is an internal operation, not an unrestricted browser endpoint.
 
 - Events may expose `importConflict: true` when a later source import proposes different data after an owner edit. Current owner fields are retained, and the card/editor shows a review warning. Editing a journal or event does not implicitly accept a new import proposal.

@@ -52,8 +52,10 @@ export async function getExercise(userId:string,id:string):Promise<Exercise>{
   return withUser(userId,tx=>findExercise(tx,z.string().uuid().parse(id)));
 }
 export async function createExercise(userId:string,raw:ExerciseCreateInput):Promise<Exercise>{
+  return withUser(userId,tx=>createExerciseTx(tx,userId,raw));
+}
+export async function createExerciseTx(tx:Transaction,userId:string,raw:ExerciseCreateInput):Promise<Exercise>{
   const input=exerciseCreateSchema.parse(raw);
-  return withUser(userId,async tx=>{
     const [owner]=await tx`select user_id from public.profiles where user_id=${userId} for update`;
     if(!owner)throw new HttpError(404,"NOT_FOUND","Kontoen finnes ikke.");
     const [receipt]=await tx`select operation,result from private.request_receipts where user_id=${userId} and request_id=${input.requestId}`;
@@ -76,5 +78,4 @@ export async function createExercise(userId:string,raw:ExerciseCreateInput):Prom
     }
     await tx`insert into private.request_receipts(user_id,request_id,operation,result) values(${userId},${input.requestId},'exercise:create',${tx.json({exerciseId:exercise.id,fingerprint:fingerprint(input),share:true})})`;
     return exercise;
-  });
 }

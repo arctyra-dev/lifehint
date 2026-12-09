@@ -1,11 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { getDb } from "../src/server/db";
-import { getDay, saveEntry, undoEntry } from "../src/server/repository";
+import { getDay, getHistory, saveEntry, undoEntry } from "../src/server/repository";
 import { savePlace } from "../src/server/places";
 import { createCapture,resolveCapture,undoCapture } from "../src/server/captures";
 import { assertTestDatabase } from "../scripts/local";
-import { readHistoryRange } from "../src/domain/history-read";
 
 const url = process.env.LIFEHINT_TEST_DATABASE_URL;
 if (url) assertTestDatabase(url);
@@ -27,15 +26,43 @@ afterAll(async () => {
 const input = (date: string, placeId: string | null, extra = {}) => ({date,kind:"day" as const,note:"Independent synthetic journal",factors:[],symptoms:[],placeId,requestId:crypto.randomUUID(),rememberedLater:true,...extra});
 
 describe.skipIf(!url)("journal place and frozen timezone context", () => {
-  it("keeps day and night history identical across concurrent reads and daylight-saving changes", async () => {
+  it("keeps batched history identical to day details across owners and daylight-saving changes", async () => {
     const dates = ["2026-10-24", "2026-10-25", "2026-10-26"];
+    const db = getDb();
+    await saveEntry(owner, input(dates[1], null, { energy: 3 }), "Europe/Oslo");
+    await saveEntry(other, input(dates[0], null, { energy: 5 }), "Europe/Oslo");
+    for (const [user, value] of [[owner, 700], [other, 900]] as const) {
+      await db`insert into public.daily_metrics(user_id,date,code,label,value,unit,source,source_provider,external_id,local_time_zone)
+        values(${user},${dates[1]},'steps','Skritt',${value},'steps','{"provider":"demo"}','demo','synthetic:history-steps','Europe/Oslo')`;
+    }
+    await db`insert into public.sleep_sessions(user_id,night_date,start_at,end_at,duration_seconds,source,source_provider,external_id,local_time_zone)
+      values(${owner},${dates[1]},'2026-10-24T21:00:00Z','2026-10-25T06:00:00Z',32400,'{"provider":"demo"}','demo','synthetic:history-sleep','Europe/Oslo')`;
+    await db`insert into public.activities(user_id,start_at,name,type,duration_seconds,source,source_provider,external_id,local_time_zone)
+      values(${owner},'2026-10-24T23:30:00Z','Synthetic night-crossing activity','synthetic',600,'{"provider":"demo"}','demo','synthetic:history-activity','Europe/Oslo')`;
+    await db`insert into public.health_events(user_id,type,title,start_date,end_date,source)
+      values(${owner},'other','Synthetic ongoing event','2026-10-23',${dates[1]},'{"provider":"demo"}'),
+        (${other},'other','Synthetic other owner event',${dates[0]},null,'{"provider":"demo"}')`;
     const sequential = [];
     for (const date of dates) {
       sequential.push(await getDay(owner, date, "day"), await getDay(owner, date, "night"));
     }
-    const concurrent = await readHistoryRange(dates[0], 2, (date, kind) => getDay(owner, date, kind));
-    expect(concurrent).toEqual(sequential);
-    expect(concurrent.map(({ date, kind }) => [date, kind])).toEqual(dates.flatMap(date => [[date, "day"], [date, "night"]]));
+    const history = await getHistory(owner, dates[0], dates[2]);
+    // The individual day view enriches Garmin HRV. The batched date-card view
+    // intentionally skips that extra lookup.
+    expect(history.every(day => !Object.hasOwn(day, "garminHrv"))).toBe(true);
+    expect(sequential.filter(day => day.kind === "day").every(day => day.garminHrv === null)).toBe(true);
+    expect(history).toEqual(sequential.map(day => {
+      const projection = { ...day };
+      delete projection.garminHrv;
+      return projection;
+    }));
+    expect(history.map(({ date, kind }) => [date, kind])).toEqual(dates.flatMap(date => [[date, "day"], [date, "night"]]));
+    expect(history[0].entry).toBeNull();
+    expect(history[2].metrics.map(metric => metric.value)).toEqual([700]);
+    expect(history[0].activities).toEqual([]);
+    expect(history[2].activities.map(activity => activity.name)).toEqual(["Synthetic night-crossing activity"]);
+    expect(history[0].events.map(event => event.title)).toEqual(["Synthetic ongoing event"]);
+    expect(history[4].events).toEqual([]);
   });
   it("rejects impossible calendar dates before SQL and validates the selected location across the date line",async()=>{
     await expect(saveEntry(owner,input("2026-02-30",null),"Europe/Oslo")).rejects.toMatchObject({status:400,code:"INVALID_DATE"});

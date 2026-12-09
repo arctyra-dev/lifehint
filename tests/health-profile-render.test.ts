@@ -13,6 +13,37 @@ describe("synthetic health profile rendering", () => {
     expect(html).not.toContain("Syntetisk treningsplan");
     expect(html).not.toContain(">Arkiv</button>");
     expect(html).toContain("Medisiner og tilskudd");
+    expect(html).not.toContain('Opplysninger om deg');expect(html).not.toContain('Legg til og rett opplysninger om helsen din.');
+    for(const icon of ['heart-pulse','calendar-days','pill','flask-conical','target','sliders-horizontal'])expect(html).toContain(`lucide-${icon}`);
+  });
+  it("shows events only in their own selected tab", () => {
+    const render=(section:string)=>renderToStaticMarkup(createElement(ProfileRecords,{profile,section,events:createElement('p',null,'Synthetic event content')}));
+    expect(render('events')).toContain('Synthetic event content');
+    expect(render('events')).toContain('id="health-events"');
+    expect(render('conditions')).not.toContain('Synthetic event content');
+  });
+  it('keeps the goals heading static while goal categories remain independently collapsible',()=>{
+    const html=renderToStaticMarkup(createElement(ProfileRecords,{profile,section:'goals'}));
+    expect(html).toMatch(/<h2[^>]*>Mål<\/h2>/);expect(html).toContain('id="health-goals"');expect(html).toContain('Legg til mål');
+    for(const title of ['Treningsmål','Kostholdsmål','Vektmål','Andre eller ikke kategorisert'])expect(html).toContain(title);
+    expect((html.match(/data-section-disclosure/g)??[]).length).toBe(4);expect(html).toContain('0 mål');
+  });
+  it.each([
+    ['conditions', 'conditions', 'Tilstander, allergier og begrensninger', 0],
+    ['medications', 'regimens', 'Medisiner og tilskudd', 2],
+    ['labs', 'labs', 'Prøvesvar og undersøkelser', 0],
+    ['preferences', 'preferences', 'Preferanser', 2],
+  ])('renders a fixed heading for the %s tab', (section, headingKey, title, disclosureCount) => {
+    const html = renderToStaticMarkup(createElement(ProfileRecords, { profile, section }));
+    expect(html).toContain(`aria-labelledby="health-${headingKey}-heading"`);
+    expect(html).toContain(`<h2 id="health-${headingKey}-heading" tabindex="-1">${title}</h2>`);
+    expect((html.match(/data-section-disclosure/g) ?? []).length).toBe(disclosureCount);
+    expect((html.match(/data-section-disclosure[^>]*data-state="closed"/g) ?? []).length).toBe(disclosureCount);
+  });
+  it("does not show the generic legacy review label on visible cards",()=>{
+    const html=renderToStaticMarkup(createElement(ProfileRecords,{profile:{...profile,conditions:[{id:'legacy-review',kind:'condition',name:'Synthetic existing condition',notes:'',needsReview:true,source:{provider:'prototype'}}]}}));
+    expect(html).toContain('Synthetic existing condition');
+    expect(html).not.toContain('Til gjennomgang');
   });
   it("shows type-specific facts without source/history or importing unknown source fields",()=>{
     const html=renderToStaticMarkup(createElement(ProfileRecords,{profile:{...profile,conditions:[{id:"condition",kind:"condition",name:"Syntetisk tilstand",notes:"Kort syntetisk beskrivelse",source:{provider:"demo",knownAt:"2026-10-01T12:00:00Z"},details:{severity:"Moderat",frequency:"Ved aktivitet",startedOn:"2026-02-01",stoppedOn:"2026-03-01",original:{severity:"old",unmapped:"Must stay private source detail"}}}]}}));

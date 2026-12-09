@@ -98,35 +98,37 @@ export async function createStayWithWeatherJobs(userId:string,input:StayInput,no
  * generation-checked durable work. Snapshot absence allows later credential retry.
  */
 export async function enqueueWeatherSync(userId:string,now=new Date()):Promise<JobView>{
-  return await getDb().begin(async tx=>{
-    const profile=await lockProfile(tx,userId);
-    if(profile.is_demo)throw new HttpError(403,'DEMO_PROVIDER_BLOCKED','Demodata synkroniseres ikke med eksterne tjenester.');
-    const currentDate=localDate(now,profile.time_zone);
-    const current=await enqueueDateTx(tx,userId,currentDate,profile.time_zone,profile.account_generation,now);
-    // Each stay contributes at most 366 dates and the result is capped before
-    // application iteration. Filter fresh coverage before that cap so old gaps
-    // are not starved by many recent, already-filled stays.
-    const dates=await tx`
-      with eligible as (
-        select s.start_at,s.end_at,s.kind,v.id as place_version_id,v.data
-        from public.stays s join public.place_versions v on v.user_id=s.user_id and v.id=s.place_version_id
-        where s.user_id=${userId} and s.confirmed and s.end_at is not null and s.end_at<=${now.toISOString()}
-          and case when jsonb_typeof(v.data->'latitude')='number' then (v.data->>'latitude')::numeric between -90 and 90 else false end
-          and case when jsonb_typeof(v.data->'longitude')='number' then (v.data->>'longitude')::numeric between -180 and 180 else false end
-      ), candidates as (
-        select day::date as date,e.place_version_id,context.kind
-        from eligible e cross join lateral generate_series(
-          greatest((e.start_at at time zone (e.data->>'timeZone'))::date,(e.end_at at time zone (e.data->>'timeZone'))::date-${MAX_WEATHER_DATES-1}::integer),
-          (e.end_at at time zone (e.data->>'timeZone'))::date,interval '1 day') as day
-        cross join lateral unnest(case when e.kind='both' then array['day','night'] else array[e.kind] end) as context(kind)
-      ) select distinct c.date::text as date from candidates c
-        where c.date<>${currentDate}::date and not exists(
-          select 1 from public.weather_snapshots w where w.user_id=${userId} and w.date=c.date
-          and w.place_version_id=c.place_version_id and w.data->>'kind'=c.kind
-          and w.data->>'type'='observed' and w.data->>'source'='frost'
-          and w.known_at>=${new Date(now.getTime()-86400000).toISOString()}
-        ) order by date desc limit ${MAX_WEATHER_DATES-1}`;
-    for(const {date} of dates)await enqueueDateTx(tx,userId,date,profile.time_zone,profile.account_generation,now);
-    return current;
-  }) as JobView;
+  return await getDb().begin(tx=>enqueueWeatherSyncTx(tx,userId,now)) as JobView;
+}
+
+export async function enqueueWeatherSyncTx(tx:Transaction,userId:string,now=new Date()):Promise<JobView>{
+  const profile=await lockProfile(tx,userId);
+  if(profile.is_demo)throw new HttpError(403,'DEMO_PROVIDER_BLOCKED','Demodata synkroniseres ikke med eksterne tjenester.');
+  const currentDate=localDate(now,profile.time_zone);
+  const current=await enqueueDateTx(tx,userId,currentDate,profile.time_zone,profile.account_generation,now);
+  // Each stay contributes at most 366 dates and the result is capped before
+  // application iteration. Filter fresh coverage before that cap so old gaps
+  // are not starved by many recent, already-filled stays.
+  const dates=await tx`
+    with eligible as (
+      select s.start_at,s.end_at,s.kind,v.id as place_version_id,v.data
+      from public.stays s join public.place_versions v on v.user_id=s.user_id and v.id=s.place_version_id
+      where s.user_id=${userId} and s.confirmed and s.end_at is not null and s.end_at<=${now.toISOString()}
+        and case when jsonb_typeof(v.data->'latitude')='number' then (v.data->>'latitude')::numeric between -90 and 90 else false end
+        and case when jsonb_typeof(v.data->'longitude')='number' then (v.data->>'longitude')::numeric between -180 and 180 else false end
+    ), candidates as (
+      select day::date as date,e.place_version_id,context.kind
+      from eligible e cross join lateral generate_series(
+        greatest((e.start_at at time zone (e.data->>'timeZone'))::date,(e.end_at at time zone (e.data->>'timeZone'))::date-${MAX_WEATHER_DATES-1}::integer),
+        (e.end_at at time zone (e.data->>'timeZone'))::date,interval '1 day') as day
+      cross join lateral unnest(case when e.kind='both' then array['day','night'] else array[e.kind] end) as context(kind)
+    ) select distinct c.date::text as date from candidates c
+      where c.date<>${currentDate}::date and not exists(
+        select 1 from public.weather_snapshots w where w.user_id=${userId} and w.date=c.date
+        and w.place_version_id=c.place_version_id and w.data->>'kind'=c.kind
+        and w.data->>'type'='observed' and w.data->>'source'='frost'
+        and w.known_at>=${new Date(now.getTime()-86400000).toISOString()}
+      ) order by date desc limit ${MAX_WEATHER_DATES-1}`;
+  for(const {date} of dates)await enqueueDateTx(tx,userId,date,profile.time_zone,profile.account_generation,now);
+  return current;
 }

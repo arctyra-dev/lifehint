@@ -24,19 +24,19 @@ async function groupRow(tx:Transaction,userId:string,id:string){
  const [row]=await tx`select * from public.lab_result_groups where user_id=${userId} and id=${id}`;
  if(!row)throw new HttpError(404,'NOT_FOUND','Gruppen finnes ikke.');return row;
 }
-export function createLabGroup(userId:string,raw:LabGroupCreateInput){const input=labGroupCreateSchema.parse(raw);return withUser(userId,async tx=>{
+export async function createLabGroupTx(tx:Transaction,userId:string,raw:LabGroupCreateInput){const input=labGroupCreateSchema.parse(raw);
  await lockLabOwner(tx,userId);const replay=await labRequestReceipt(tx,userId,input.requestId,'lab-group:create',input);
  if(replay)return view(await groupRow(tx,userId,replay.id!));
  const [row]=await tx`insert into public.lab_result_groups(user_id,name,position) select ${userId},${input.name},coalesce(max(position)+1,0) from public.lab_result_groups where user_id=${userId} returning *`;
  await saveLabReceipt(tx,userId,input.requestId,'lab-group:create',input,row.id);return view(row);
-});}
-export function renameLabGroup(userId:string,id:string,raw:LabGroupRenameInput){const input=labGroupRenameSchema.parse(raw),operation=`lab-group:rename:${id}`;return withUser(userId,async tx=>{
+}
+export async function renameLabGroupTx(tx:Transaction,userId:string,id:string,raw:LabGroupRenameInput){const input=labGroupRenameSchema.parse(raw),operation=`lab-group:rename:${id}`;
  await lockLabOwner(tx,userId);const replay=await labRequestReceipt(tx,userId,input.requestId,operation,input),row=await groupRow(tx,userId,id);
  if(replay)return view(row);if(row.revision!==input.expectedRevision)throw conflict();
  const [saved]=await tx`update public.lab_result_groups set name=${input.name} where user_id=${userId} and id=${id} returning *`;
  await saveLabReceipt(tx,userId,input.requestId,operation,input,id);return view(saved);
-});}
-export function setLabGroupOrder(userId:string,raw:LabGroupOrderInput){const input=labGroupOrderSchema.parse(raw),operation='lab-group:order';return withUser(userId,async tx=>{
+}
+export async function setLabGroupOrderTx(tx:Transaction,userId:string,raw:LabGroupOrderInput){const input=labGroupOrderSchema.parse(raw),operation='lab-group:order';
  await lockLabOwner(tx,userId);const replay=await labRequestReceipt(tx,userId,input.requestId,operation,input),current=await listLabGroupsTx(tx,userId);
  if(replay)return current;
  if(input.expectedOrder.length!==current.length||input.expectedOrder.some((id,index)=>id!==current[index].id))throw conflict();
@@ -44,4 +44,8 @@ export function setLabGroupOrder(userId:string,raw:LabGroupOrderInput){const inp
  if(input.groupIds.length!==owned.size||input.groupIds.some(id=>!owned.has(id)))throw new HttpError(400,'INVALID_GROUP_ORDER','Rekkefølgen må inneholde hver gruppe én gang.');
  for(const [position,id] of input.groupIds.entries())await tx`update public.lab_result_groups set position=${position} where user_id=${userId} and id=${id} and position<>${position}`;
  await saveLabReceipt(tx,userId,input.requestId,operation,input);return listLabGroupsTx(tx,userId);
-});}
+}
+
+export function createLabGroup(userId:string,raw:LabGroupCreateInput){return withUser(userId,tx=>createLabGroupTx(tx,userId,raw));}
+export function renameLabGroup(userId:string,id:string,raw:LabGroupRenameInput){return withUser(userId,tx=>renameLabGroupTx(tx,userId,id,raw));}
+export function setLabGroupOrder(userId:string,raw:LabGroupOrderInput){return withUser(userId,tx=>setLabGroupOrderTx(tx,userId,raw));}

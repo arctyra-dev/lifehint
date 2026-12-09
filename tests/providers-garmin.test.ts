@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fetchGarminActivities, fetchGarminDay, testGarminKey } from "../src/integrations/garmin";
-import { ProviderError } from "../src/integrations/types";
+import { fetchGarminActivities, fetchGarminDay, garminAdditionalMetrics, garminOvernightPulse, testGarminKey } from "../src/integrations/garmin";
+import { ProviderError, type RawRecord } from "../src/integrations/types";
 
 // Independently synthetic data; no personal provider responses.
 const now = () => new Date("2026-10-23T10:00:00Z");
@@ -24,6 +24,90 @@ describe("Garmin Personal API", () => {
     expect(result.sleepSessions[0]).toMatchObject({ nightDate: "2026-10-22", startAt: "2026-10-21T21:00:00.000Z", durationSeconds: 29000, score: 81 });
     expect(result.rawRecords.map((r) => r.externalId)).toContain("summary:2026-10-22");
   });
+  it("extracts additional day and night measurements from the documented daily payloads", async () => {
+    const date = "2026-10-22";
+    const result = await fetchGarminDay("synthetic", date, { now, fetch: async input => {
+      const path = new URL(String(input)).pathname;
+      if (path.includes("usersummary/daily")) return Response.json({
+        calendarDate: date, averageStressLevel: 23, bodyBatteryChargedValue: 73, bodyBatteryDuringSleep: 65,
+      });
+      if (path.includes("dailySleep")) return Response.json({
+        calendarDate: date, avgSleepStress: 0, avgHeartRate: 56.5, sleepScores: { restlessness: { value: 88 } },
+      });
+      if (path.includes("dailyHeartRate")) return Response.json({
+        calendarDate: { localDate: date },
+        startTimestampGMT: { date: "2026-10-22T00:00:00Z" },
+        heartRateValueDescriptors: [{ index: 1, key: "timestamp" }, { index: 0, key: "heartrate" }],
+        heartRateValues: [
+          [100, Date.parse("2026-10-21T23:58:00Z")],
+          [64, Date.parse("2026-10-22T06:00:00Z")],
+          [80, Date.parse("2026-10-22T06:02:00Z")],
+          [80, Date.parse("2026-10-22T06:02:00Z")],
+          [0, Date.parse("2026-10-22T06:04:00Z")],
+          [-1, Date.parse("2026-10-22T06:06:00Z")],
+          [null, Date.parse("2026-10-22T06:08:00Z")],
+          [100, "invalid"],
+        ],
+      });
+      return new Response(null, { status: 204 });
+    } });
+    const metrics = Object.fromEntries(result.metrics.map(metric => [metric.code, metric]));
+    expect(metrics.body_battery_overnight_charged).toMatchObject({ value: 65, unit: "score", source: { provider: "garmin", externalId: `summary:${date}` } });
+    expect(metrics.body_battery_charged.value).toBe(73);
+    expect(metrics.stress.value).toBe(23);
+    expect(metrics.stress_overnight).toMatchObject({ value: 0, unit: "score" });
+    expect(metrics.heart_rate_overnight_average).toMatchObject({ value: 56.5, unit: "bpm" });
+    expect(metrics.sleep_restlessness_score).toMatchObject({ value: 88, unit: "score" });
+    expect(metrics.heart_rate_daily_average).toMatchObject({ date, value: 72, unit: "bpm", quality: "calculated", source: { externalId: `heart_rate:${date}` } });
+    expect(metrics.hrv_daily_average).toBeUndefined();
+    expect(result.rawRecords.flatMap(raw => garminAdditionalMetrics(raw, now().toISOString()))).toHaveLength(5);
+  });
+  it("excludes unrelated dates, unknown sample columns and unavailable values when replaying stored Garmin rows", () => {
+    const date = "2026-10-22";
+    const replay = (kind: string, payload: unknown) => garminAdditionalMetrics({
+      kind, localDate: date, externalId: `${kind}:${date}`, payload,
+    }, now().toISOString());
+    expect(replay("summary", { calendarDate: "2026-10-21", bodyBatteryDuringSleep: 25 })).toEqual([]);
+    expect(replay("summary", { calendarDate: date, bodyBatteryChargedValue: 25 })).toEqual([]);
+    expect(replay("sleep", { calendarDate: date, avgSleepStress: -1, avgHeartRate: 0, sleepScores: { restlessness: { value: 80, qualifierKey: "INVALID" } } })).toEqual([]);
+    expect(replay("heart_rate", {
+      calendarDate: { localDate: "2026-10-21" },
+      heartRateValues: [[Date.parse("2026-10-21T17:00:00Z"), 72]],
+      heartRateValueDescriptors: [{ index: 0, key: "timestamp" }, { index: 1, key: "heartrate" }],
+    })).toEqual([]);
+    expect(replay("heart_rate", { calendarDate: { localDate: date }, heartRateValues: [[1792648800000, 64]] })).toEqual([]);
+  });
+  it("calculates sleep pulse from both dated charts, using the elapsed sleep boundaries once per sample", () => {
+    const sleepDate = "2026-10-22";
+    const sleep: RawRecord = {
+      kind: "sleep", localDate: sleepDate, externalId: `sleep:${sleepDate}`,
+      payload: { calendarDate: sleepDate, sleepStartTimestampGMT: "2026-10-21T22:00:00Z", sleepEndTimestampGMT: "2026-10-22T05:00:00Z" },
+    };
+    const chart = (date: string, values: [string, number][]): RawRecord => ({
+      kind: "heart_rate", localDate: date, externalId: `heart_rate:${date}`, payload: {
+        calendarDate: { localDate: date },
+        heartRateValueDescriptors: [{ index: 0, key: "timestamp" }, { index: 1, key: "heartrate" }],
+        heartRateValues: values.map(([time, pulse]) => [Date.parse(time), pulse]),
+      },
+    });
+    const previous = chart("2026-10-21", [
+      ["2026-10-21T21:59:00Z", 90], ["2026-10-21T22:00:00Z", 50], ["2026-10-22T00:00:00Z", 59],
+    ]);
+    const sameDay = chart(sleepDate, [
+      ["2026-10-22T00:00:00Z", 55], ["2026-10-22T04:00:00Z", 60], ["2026-10-22T05:00:00Z", 80],
+    ]);
+    const unrelated = chart("2026-10-23", [["2026-10-22T02:00:00Z", 100]]);
+    expect(garminOvernightPulse(sleep, [sameDay, unrelated, previous], now().toISOString())).toMatchObject({
+      code: "heart_rate_overnight_average", value: 55, date: sleepDate, quality: "calculated",
+      source: { externalId: sleep.externalId }, rawDependencies: [previous.externalId, sameDay.externalId],
+    });
+    expect(garminOvernightPulse(sleep, [sameDay], now().toISOString())).toMatchObject({
+      value: 57.5, rawDependencies: [sameDay.externalId],
+    });
+    expect(garminOvernightPulse(sleep, [unrelated, { ...previous, externalId: "unverified" }], now().toISOString())).toBeNull();
+    expect(garminOvernightPulse({ ...sleep, payload: { ...sleep.payload as object, avgHeartRate: 54 } }, [previous, sameDay], now().toISOString())).toBeNull();
+    expect(garminOvernightPulse({ ...sleep, payload: { ...sleep.payload as object, sleepEndTimestampGMT: null } }, [previous, sameDay], now().toISOString())).toBeNull();
+  });
   it("uses range-weight measurements and excludes adjacent values and averages when the requested day is empty", async () => {
     let weightPath = "";
     const result = await fetchGarminDay("synthetic", "2026-10-22", { now, fetch: async input => {
@@ -35,6 +119,24 @@ describe("Garmin Personal API", () => {
     expect(weightPath).toBe("/weight-service/weight/range/2026-10-22/2026-10-22?includeAll=true");
     expect(result.metrics).toEqual([]);
     expect(result.rawRecords).toHaveLength(1);
+  });
+  it("converts Garmin's integer gram encoding before persistence and preserves the raw weight", async () => {
+    const date = "2026-10-22";
+    const measurements = [
+      { calendarDate: date, weight: 73_450, timestampGMT: `${date}T07:00:00Z` },
+      { calendarDate: date, weight: 73.5, timestampGMT: `${date}T08:00:00Z` },
+      { calendarDate: date, weight: 73_450.5, timestampGMT: `${date}T09:00:00Z` },
+    ];
+    const result = await fetchGarminDay("synthetic", date, { now, fetch: async input =>
+      String(input).includes("weight-service")
+        ? Response.json({ dailyWeightSummaries: [{ allWeightMetrics: measurements }] })
+        : new Response(null, { status: 204 }) });
+    expect(result.metrics.map(({ code, value, unit, quality }) => ({ code, value, unit, quality }))).toEqual([
+      { code: "weight", value: 73.45, unit: "kg", quality: "observed" },
+      { code: "weight", value: 73.5, unit: "kg", quality: "observed" },
+      { code: "weight", value: null, unit: "kg", quality: "missing_or_invalid" },
+    ]);
+    expect(result.rawRecords.filter(raw => raw.kind === "weight_measurement").map(raw => raw.payload)).toEqual(measurements);
   });
   it("surfaces throttling for the worker to retry without repeating charged requests", async () => {
     let attempts = 0;

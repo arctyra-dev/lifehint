@@ -16,7 +16,7 @@ describe("training navigation", () => {
     route.pathname = pathname;
     const html = renderToStaticMarkup(createElement(TrainingNavigation));
     expect(html).toContain('aria-label="Trening"');
-    const links = html.match(/<a[^>]*>[^<]*<\/a>/g) ?? [];
+    const links = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/g) ?? [];
     expect(links).toHaveLength(2);
     const current = links.filter(link => link.includes('aria-current="page"'));
     expect(current).toHaveLength(1);

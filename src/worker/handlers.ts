@@ -2,10 +2,10 @@ import { z } from "zod";
 import { type CaptureItem, type EntryKind, type Insight } from "../contracts";
 import { captureFactorSuggestions } from "../domain/factors";
 import { buildInsights, snapshotInputHash } from "../domain/analysis";
-import { fetchGarminActivities, fetchGarminDay, testGarminKey } from "../integrations/garmin";
+import { fetchGarminActivities, fetchGarminDay, garminOvernightPulse, testGarminKey } from "../integrations/garmin";
 import { explainInsights, extractCapture, transcribeAudio, type ProviderUsage } from "../integrations/openai";
 import { fetchForecast, fetchHistoricalWeather, type ForecastResult, type WeatherSnapshot } from "../integrations/weather";
-import { ProviderError, validDate } from "../integrations/types";
+import { ProviderError, validDate, type NormalizedSyncResult, type RawRecord } from "../integrations/types";
 import { reserveBudgetTx, settleBudgetTx } from "../server/budget";
 import { applyCaptureItemsTx } from "../server/captures";
 import type { Transaction } from "../server/db";
@@ -97,6 +97,24 @@ async function capture(job:ClaimedJob,signal:AbortSignal){
   });
 }
 
+async function supplementGarminSleepPulse(tx: Transaction, userId: string, date: string, result: NormalizedSyncResult) {
+  const sleep = result.rawRecords.find(raw => raw.kind === "sleep");
+  if (!sleep || result.metrics.some(metric => metric.code === "heart_rate_overnight_average")) return;
+
+  const charts = result.rawRecords.filter(raw => raw.kind === "heart_rate");
+  const missingIds = [dateOffset(date, -1), date]
+    .map(chartDate => `heart_rate:${chartDate}`)
+    .filter(id => !charts.some(raw => raw.externalId === id));
+  const stored = await tx`select external_id, data from public.raw_records
+    where user_id=${userId} and source_provider='garmin' and external_id=any(${missingIds}::text[])`;
+  for (const row of stored) {
+    const { kind, localDate, payload } = row.data as Pick<RawRecord, "kind" | "localDate" | "payload">;
+    charts.push({ kind, externalId: row.external_id, localDate, payload });
+  }
+  const calculated = garminOvernightPulse(sleep, charts, new Date().toISOString());
+  if (calculated) result.metrics.push(calculated);
+}
+
 async function garmin(job:ClaimedJob,signal:AbortSignal){
   if(job.provider!=="garmin" || job.connectionGeneration===null)throw new Error("CONNECTION_JOB_REQUIRED");
   const state=await withActiveJob(job,async tx=>{
@@ -128,7 +146,9 @@ async function garmin(job:ClaimedJob,signal:AbortSignal){
     const date=state.cursor.date;
     const result=await fetchGarminDay(token.accessToken,date,{signal:timeout(signal)});
     await withActiveJob(job,async tx=>{
-      await profileTx(tx,job);await persistGarminTx(tx,job.userId,result,state.chain.timeZone);
+      await profileTx(tx,job);
+      await supplementGarminSleepPulse(tx,job.userId,date,result);
+      await persistGarminTx(tx,job.userId,result,state.chain.timeZone);
       const nextDate=dateOffset(date,1);
       await enqueueJobTx(tx,job.userId,"sync_garmin",nextDate<=through?{chainId:state.chainId,from,through,nextDate,phase:"days"}:{chainId:state.chainId,from,through,phase:"activities",start:0},job.id,"garmin");
     });

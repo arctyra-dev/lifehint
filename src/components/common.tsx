@@ -11,7 +11,10 @@ import { Badge } from "@/components/ui/badge";
 import type { SourceRef } from "@/contracts";
 
 export function PageHeading({ title, description, action, titleAction }: { title: string; description?: string; action?: ReactNode; titleAction?: ReactNode }) { return <header className="page-heading"><div>{titleAction?<div className="flex min-w-0 items-center gap-2"><h1 className="min-w-0 break-words">{title}</h1>{titleAction}</div>:<h1>{title}</h1>}{description && <p>{description}</p>}</div>{action}</header>; }
-export function Panel({ title, description, children, className }: { title: string; description?: string; children: ReactNode; className?: string }) { return <Card className={className}><CardHeader><CardTitle><h2 tabIndex={-1}>{title}</h2></CardTitle>{description && <CardDescription>{description}</CardDescription>}</CardHeader><CardContent>{children}</CardContent></Card>; }
+export function Panel({ title, description, children, className, headingLevel = 2 }: { title: string; description?: string; children: ReactNode; className?: string; headingLevel?: 1 | 2 | 3 }) {
+  const Heading = headingLevel === 1 ? "h1" : headingLevel === 3 ? "h3" : "h2";
+  return <Card className={className}><CardHeader><CardTitle><Heading tabIndex={-1}>{title}</Heading></CardTitle>{description && <CardDescription>{description}</CardDescription>}</CardHeader><CardContent>{children}</CardContent></Card>;
+}
 export function Loading() { return <div aria-label="Laster inn" role="status" className="grid gap-4"><Skeleton className="h-24 w-full"/><Skeleton className="h-48 w-full"/></div>; }
 export function ErrorState({ message, retry }: { message: string; retry?: () => void }) { return <Alert variant="destructive"><AlertCircle/><AlertDescription>{message}{retry && <Button variant="outline" size="sm" onClick={retry}><RefreshCw data-icon="inline-start"/>Prøv igjen</Button>}</AlertDescription></Alert>; }
 export function EmptyState({ title = "Ingen opplysninger ennå", children }: { title?: string; children?: ReactNode }) { return <Empty><EmptyHeader><EmptyMedia variant="icon"><Database/></EmptyMedia><EmptyTitle>{title}</EmptyTitle><EmptyDescription>{children ?? "Her vises opplysninger du registrerer selv eller henter fra en datakilde."}</EmptyDescription></EmptyHeader></Empty>; }

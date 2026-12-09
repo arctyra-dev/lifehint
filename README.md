@@ -10,14 +10,17 @@ Krever Node.js 22.13 eller nyere, pnpm 11.25 og Docker. Bruk prosjektets låste 
 pnpm install --frozen-lockfile
 pnpm local:setup
 pnpm demo:seed
-pnpm dev
+pnpm build
+pnpm start
 ```
 
 LifeHint bruker app-port **3008**, Supabase API **55321**, Postgres **55322**, Studio **55323** og lokal innboks **55324**. Backend bindes til loopback. Voysa og eksisterende Supabase-prosjekter skal ikke endres. `local:setup` starter eget prosjekt og legger til manglende migrasjoner; det nullstiller ikke databasen. Lokale nøkler lagres privat i `.env.local`.
 
 Bruk `local:setup` for oppstart. Hjelperen setter eksplisitte localhost-bindinger og kontrollerer Docker-portene før den melder klar; Docker Desktop kan ignorere nettverkets standardbinding. Den endrer ingen globale Docker-innstillinger. Hvis en eldre LifeHint-instans bruker andre bindinger, stopp bare LifeHint med `local:stop` og kjør oppsettet på nytt. Data bevares.
 
-`pnpm dev` starter HTTPS på localhost:3008 med Nexts Webpack-valg og en egen køarbeider. Arbeideren må kjøre for synkronisering, teksttolking og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
+`pnpm start` starter det ferdige bygget og køarbeideren lokalt på HTTPS. Bruk dette når du tester appen. Kjør `pnpm build` på nytt etter kodeendringer. `pnpm dev` starter utviklingsmodus med Webpack og oppdaterer seg ved filendringer. Første besøk på en rute i utviklingsmodus kan ta tid mens Next.js kompilerer den.
+
+Køarbeideren må kjøre for synkronisering, teksttolking og beregninger. Den leser Supabase Queues og lagrer kildedata, normaliserte målinger og versjonerte analyser i lokal database. Nettleseren kaller LifeHint, og leser ikke direkte fra Garmin.
 
 Ved separat feilsøking starter `pnpm dev:web` bare web med det samme lokale sertifikatet, og `pnpm dev:worker` bare køarbeideren.
 
@@ -25,7 +28,7 @@ Appen åpnes på `https://localhost:3008`. Oppstart lager et selvsignert sertifi
 
 `demo@lifehint.test` og `other@lifehint.test` er uavhengige syntetiske testkontoer. Be om e-postkode i appen og åpne [lokal innboks](http://127.0.0.1:55324). Ingen e-post sendes eksternt. Demokontoer er avskåret fra eksterne helsetjenester og OpenAI. Privat eierkonto forhåndsopprettes med importverktøyet; eieradressen konfigureres kun privat i `LIFEHINT_OWNER_EMAIL`.
 
-For å stoppe: avslutt `pnpm dev` og kjør `pnpm local:stop`. Data bevares. Ikke bruk `supabase stop --all`, `db reset` eller delte innloggingskommandoer. Start igjen med samme oppstartskommandoer.
+For å stoppe appen, avslutt `pnpm start` eller `pnpm dev`. Bruk `pnpm local:stop` hvis du også vil stoppe LifeHints lokale backend med data i behold. Ikke bruk `supabase stop --all`, `db reset` eller delte innloggingskommandoer.
 
 ## Verifikasjon
 

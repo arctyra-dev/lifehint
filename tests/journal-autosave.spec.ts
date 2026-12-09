@@ -11,7 +11,7 @@ async function setup(page: Page, mode: "normal" | "held" | "lost" | "conflict" =
     let data: unknown = {};
     if (endpoint === "session") data = { user: { id: profile.userId }, profile, capabilities: {} };
     if (endpoint === "places") data = { places: [{ id: placeId, name: "Syntetisk hjem", favorite: true, archived: false, timeZone: "Europe/Oslo", currentVersionId: versionId }], stays: [] };
-    if (endpoint === "dashboard") data = { metrics: [], sleep: { id: "synthetic-sleep" }, connections: connectionStatus ? [{ provider: "garmin", status: connectionStatus }] : [], insight: null };
+    if (endpoint === "day-context") data = { metrics: [], sleep: { id: "synthetic-sleep" }, connections: connectionStatus ? [{ provider: "garmin", status: connectionStatus }] : [], insight: null };
     if (endpoint === "day" && request.method() === "GET") data = { date: url.searchParams.get("date"), kind, entry: saved[kind] ?? null, metrics: [], activities: [], sleep: null, events: [], weather: null, registrationContext: { placeId, placeVersionId: versionId, timeZone: "Europe/Oslo", timeZoneSource: "place", source: "default" } };
     if (endpoint === "day" && request.method() === "PUT") {
       const input = request.postDataJSON(); writes.push(input);
@@ -84,5 +84,5 @@ for (const status of ["error", "expired", "connected"]) test(`partial Garmin dat
   await setup(page, "normal", status);
   const notice = page.getByText("Garmin-tilkoblingen trenger oppfølging.");
   if (status === "connected") await expect(notice).toHaveCount(0);
-  else await expect(notice).toBeVisible();
+  else { await expect(notice).toBeVisible(); await expect(page.getByRole("link", { name: "Garmin-innstillinger", exact: true })).toHaveAttribute("href", "/settings#tilkoblinger"); }
 });

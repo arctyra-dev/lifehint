@@ -31,4 +31,29 @@ describe.skipIf(!testUrl)('bounded synthetic insight history',()=>{
    sessionState.userId=owner;const response=await read();expect(response.status).toBe(200);expect(response.headers.get('cache-control')).toContain('no-store');expect((await response.json()).data.id).toBe(historical);
  });
  it('rejects malformed cursors and excessive page sizes',async()=>{await expect(getInsights(owner,'2026-01-01','2026-12-31',{cursor:'bad'})).rejects.toMatchObject({status:400});await expect(getInsights(owner,'2026-01-01','2026-12-31',{limit:51})).rejects.toMatchObject({status:400});});
+ it('pairs the previous day, Garmin night and same-date energy within the authenticated owner', async () => {
+   const db = getDb();
+   const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Oslo' }).format(new Date());
+   await db`insert into public.daily_entries(user_id,date,kind,energy,factors) values
+     (${owner},${day}::date-2,'day',null,'[{"code":"alcohol","value":true}]'::jsonb),
+     (${owner},${day}::date-1,'day',3,'[]'::jsonb),
+     (${other},${day}::date-2,'day',null,'[{"code":"alcohol","value":false}]'::jsonb)`;
+   await db`insert into public.sleep_sessions(user_id,night_date,start_at,end_at,duration_seconds,source,source_provider,external_id,local_time_zone)
+     values (${owner},${day}::date-1,now()-interval '2 days',now()-interval '1 day',25200,'{"provider":"garmin"}','garmin','synthetic-evening-sleep','Europe/Oslo')`;
+   await db`insert into public.daily_metrics(user_id,date,code,value,unit,source,source_provider,external_id,local_time_zone)
+     values (${owner},${day}::date-1,'hrv_overnight',45,'ms','{"provider":"garmin"}','garmin','synthetic-evening-hrv','Europe/Oslo')`;
+   const read = () => handleApi(new Request(`https://localhost:3008/api/insight-patterns?userId=${owner}`), ['insight-patterns']);
+   sessionState.denied = true;
+   expect((await read()).status).toBe(401);
+   sessionState.denied = false;
+   sessionState.userId = other;
+   expect((await (await read()).json()).data.alcohol).toMatchObject({ withHrv: 0, withoutHrv: 0 });
+   sessionState.userId = owner;
+   const response = await read();
+   expect(response.status).toBe(200);
+   expect(response.headers.get('cache-control')).toContain('no-store');
+   const { data } = await response.json();
+   expect(data.form).toMatchObject({ sleepPairs: 1, hrvPairs: 1 });
+   expect(data.alcohol).toMatchObject({ withHrv: 1, withoutHrv: 0, withFullChain: 1, hrv: null });
+ });
 });

@@ -28,4 +28,10 @@ describe("explicit health card facts",()=>{
     const item=record({details:{original:{started_on:"2026-01-01"}}});
     expect(healthRecordFact(item,"startedOn")).toMatchObject({unconfirmed:true});expect(editableHealthFact(item,"startedOn")).toBe("");
   });
+  it("displays the measured value and the supplied reference as separate lab facts", () => {
+    expect(healthRecordFacts(record({ kind: "lab", value: "0,12", operator: null, unit: "syntetisk enhet", referenceRange: "< 0,45 syntetisk enhet" }))).toEqual([
+      { key: "value", label: "Resultat", value: "0,12 syntetisk enhet" },
+      { key: "referenceRange", label: "Referanseområde", value: "< 0,45 syntetisk enhet" },
+    ]);
+  });
 });

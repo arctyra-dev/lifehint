@@ -1,6 +1,5 @@
 import "server-only";
 import { createExercise,getExercise,listExercises } from "./exercises";
-import { readHistoryRange } from "../domain/history-read";
 import { exerciseCreateSchema } from "../domain/exercises";
 import { listWorkoutTemplates,createWorkoutTemplate,getWorkoutTemplate,archiveWorkoutTemplate,setActivityWorkout,getActivityWorkout } from "./workouts";
 import { workoutCreateSchema,workoutArchiveSchema,activityWorkoutInputSchema } from "../domain/workouts";
@@ -24,7 +23,7 @@ import { healthEventInputSchema,healthEventPatchSchema } from "@/domain/health-e
 import { createAuthClient,getAuthenticatedSession,requireRecentIdentity,requireSession,sessionView,profileView } from "./auth";
 import { getDb } from "./db";
 import { assertLocalDate,assertSameOrigin,HttpError,uuid } from "./validation";
-import { getDay,getDashboard,getProfile,getConnections,getInsights,getInsight,getInsightVersions,saveEntry,undoEntry,placeView,eventView } from "./repository";
+import { getDay,getHistory,getDayContext,getDashboard,getProfile,getConnections,getInsights,getInsight,getInsightVersions,saveEntry,undoEntry,placeView,eventView } from "./repository";
 import { enqueueJob,getJob } from "./queue";
 import { createCapture,getCapture,resolveCapture,undoCapture,deleteCapture,captureItemSchema } from "./captures";
 import { connectGarmin,disconnectGarmin } from "./connections";
@@ -38,6 +37,10 @@ import { profilePatchSchema } from "../domain/profile-demographics";
 import { savePlace } from "./places";
 import { searchPlaces,placePreview } from "./place-search";
 import { getEventMetrics } from "./event-metrics";
+import { getEveningInsights } from "./evening-insights";
+import { agentCallSchema } from "@/contracts/agent-tools";
+import { agentActivity, browserAgentActor, connectAgent, runAgentTool } from "./agent-tools";
+import { approveHealthProposal, listHealthProposals, rejectHealthProposal } from "./agent-health-review";
 
 const headers={"Cache-Control":"private, no-store, max-age=0","Pragma":"no-cache","X-Content-Type-Options":"nosniff"};
 const ok=(data:unknown,status=200)=>Response.json({data},{status,headers});
@@ -61,7 +64,7 @@ export async function handleApi(request:Request,path:string[]) {
 async function dispatch(request:Request,path:string[]):Promise<Response>{
   assertSameOrigin(request);
   const route=path.join("/");const method=request.method;const url=new URL(request.url);const db=getDb();
-  if(route==="session"&&method==="GET")return ok(await sessionView(await getAuthenticatedSession({allowMfaPending:true})));
+  if(route==="session"&&method==="GET")return ok(await sessionView(await getAuthenticatedSession({allowMfaPending:true}),url.hostname));
   if(route==="auth/code"&&method==="POST"){
     const {email}=z.object({email:z.string().email().max(254)}).strict().parse(await body(request));
     const normalized=email.toLowerCase();const owner=process.env.LIFEHINT_OWNER_EMAIL?.trim().toLowerCase();
@@ -72,10 +75,24 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
     return ok({sent:true});
   }
   if(route==="auth/verify"&&method==="POST"){
-    const input=z.object({email:z.string().email(),token:z.string().regex(/^\d{6,10}$/)}).strict().parse(await body(request));const client=await createAuthClient();const {error}=await client.auth.verifyOtp({...input,type:"email"});if(error)throw new HttpError(400,"INVALID_CODE","Koden stemmer ikke eller har utløpt. Sjekk den nyeste e-posten, eller be om en ny kode.");return ok(await sessionView(await requireSession({allowMfaPending:true})));
+    const input=z.object({email:z.string().email(),token:z.string().regex(/^\d{6,10}$/)}).strict().parse(await body(request));const client=await createAuthClient();const {error}=await client.auth.verifyOtp({...input,type:"email"});if(error)throw new HttpError(400,"INVALID_CODE","Koden stemmer ikke eller har utløpt. Sjekk den nyeste e-posten, eller be om en ny kode.");return ok(await sessionView(await requireSession({allowMfaPending:true}),url.hostname));
   }
   if(route==="auth/logout"&&method==="POST"){const client=await createAuthClient();await client.auth.signOut();return ok({signedOut:true});}
   const session=await requireSession({allowMfaPending:route.startsWith("auth/mfa/")});const userId=session.user.id;const timeZone=session.profile.timeZone;
+  if (path[0] === "agent-tools") {
+    const actor = browserAgentActor(request, session);
+    if (route === "agent-tools/connect" && method === "POST") return ok(await connectAgent(actor));
+    if (route === "agent-tools/call" && method === "POST") {
+      const call = agentCallSchema.parse(await body(request));
+      return ok(await runAgentTool(actor, call, request.signal));
+    }
+    if (route === "agent-tools/activity" && method === "GET") return ok(await agentActivity(actor));
+    if (route === "agent-tools/health-proposals" && method === "GET") return ok(await listHealthProposals(actor, session));
+    if (path[1] === "health-proposals" && path.length === 4 && method === "POST") {
+      if (path[3] === "approve") return ok(await approveHealthProposal(actor, session, uuid.parse(path[2])));
+      if (path[3] === "reject") return ok(await rejectHealthProposal(actor, uuid.parse(path[2])));
+    }
+  }
   if(route==="exercises"&&method==="GET")return ok(await listExercises(userId,Object.fromEntries(url.searchParams)));
   if(route==="exercises"&&method==="POST")return ok(await createExercise(userId,exerciseCreateSchema.parse(await body(request))),201);
   if(path[0]==="exercises"&&path.length===2&&method==="GET")return ok(await getExercise(userId,uuid.parse(path[1])));
@@ -107,10 +124,20 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(route==="auth/mfa/enroll"&&method==="POST"){requireRecentIdentity(session);const {data,error}=await session.supabase.auth.mfa.enroll({factorType:"totp",friendlyName:"LifeHint"});if(error)throw new HttpError(400,"MFA_ENROLL_FAILED","Kunne ikke starte oppsettet av autentiseringsappen. Prøv igjen.");return ok({id:data.id,qrCode:data.totp.qr_code,secret:data.totp.secret});}
   if(route==="auth/mfa/verify"&&method==="POST"){const input=z.object({factorId:uuid,code:z.string().regex(/^\d{6}$/)}).strict().parse(await body(request));const {error}=await session.supabase.auth.mfa.challengeAndVerify(input);if(error)throw new HttpError(400,"MFA_INVALID_CODE","Koden stemmer ikke. Skriv inn en ny kode fra autentiseringsappen.");return ok({verified:true});}
   if(route==="dashboard"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDashboard(session.profile,date));}
+  if(route==="day-context"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDayContext(userId,date));}
   if(route==="day"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));const kind=z.enum(["day","night"]).parse(url.searchParams.get("kind")??"day");const day=await getDay(userId,date,kind);assertLocalDate(date,day.registrationContext?.timeZone??timeZone);return ok(day);}
   if(route==="day"&&method==="PUT")return ok(await saveEntry(userId,entryInputSchema.strict().parse(await body(request)),timeZone));
   if(route==="day/undo"&&method==="POST"){const p=z.object({entryId:uuid,revision:z.number().int().positive(),requestId:uuid}).strict().parse(await body(request));await undoEntry(userId,p.entryId,p.revision,p.requestId);return ok({undone:true});}
-  if(route==="history"&&method==="GET"){const from=dateParam(url.searchParams.get("from"),today(timeZone));const to=dateParam(url.searchParams.get("to"),today(timeZone));assertLocalDate(from,timeZone);assertLocalDate(to,timeZone);const span=(Date.parse(to)-Date.parse(from))/86400000;if(span<0||span>366)throw new HttpError(400,"INVALID_RANGE","Velg opptil ett år av gangen.");const days=await readHistoryRange(from,span,(date,kind)=>getDay(userId,date,kind),request.signal);return ok({days});}
+  if(route==="history"&&method==="GET"){
+    const from=dateParam(url.searchParams.get("from"),today(timeZone));
+    const to=dateParam(url.searchParams.get("to"),today(timeZone));
+    assertLocalDate(from,timeZone);
+    assertLocalDate(to,timeZone);
+    const trends = url.searchParams.get("view") === "trends"
+      ? { source: z.enum(["garmin","manual","sheet","prototype","demo","met","frost"]).nullable().parse(url.searchParams.get("source")) }
+      : undefined;
+    return ok({days:await getHistory(userId,from,to,request.signal,trends)});
+  }
   if(route==="events"&&method==="GET"){const rows=await db`select * from public.health_events where user_id=${userId} order by start_date desc`;const definitions=await db`select code,label from public.symptom_definitions where user_id=${userId} order by label`;return ok({events:rows.map(eventView),symptomDefinitions:definitions.map(row=>({code:String(row.code),label:String(row.label)}))});}
   if(path[0]==="events"&&path.length===3&&path[2]==="metrics"&&method==="GET")return ok(await getEventMetrics(userId,uuid.parse(path[1]),timeZone,{from:url.searchParams.get('from')??undefined,to:url.searchParams.get('to')??undefined}));
   if(route==="events"&&method==="POST")return ok(await createHealthEventWithInsights(userId,healthEventInputSchema.parse(await body(request))));
@@ -161,6 +188,7 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(path[0]==="captures"&&path.length===2&&method==="DELETE"){await deleteCapture(userId,uuid.parse(path[1]));return ok({deleted:true});}
   if(path[0]==="captures"&&path[2]==="resolve"&&path.length===3&&method==="POST"){const p=z.object({items:z.array(captureItemSchema).max(80),requestId:uuid}).strict().parse(await body(request));return ok(await resolveCapture(userId,uuid.parse(path[1]),p.items,p.requestId));}
   if(path[0]==="captures"&&path[2]==="undo"&&path.length===3&&method==="POST"){const p=z.object({requestId:uuid}).strict().parse(await body(request));return ok(await undoCapture(userId,uuid.parse(path[1]),p.requestId));}
+  if(route==="insight-patterns"&&method==="GET")return ok(await getEveningInsights(userId,today(timeZone)));
   if(route==="insights"&&method==="GET"){const from=dateParam(url.searchParams.get("from"),"1900-01-01");const to=dateParam(url.searchParams.get("to"),today(timeZone));assertLocalDate(from,timeZone);assertLocalDate(to,timeZone);if(from>to)throw new HttpError(400,"INVALID_RANGE","Startdato må være før sluttdato.");return ok(await getInsights(userId,from,to,insightPaging(url)));}
   if(path[0]==="insights"&&path.length===2&&method==="GET")return ok(await getInsight(userId,uuid.parse(path[1])));
   if(path[0]==="insights"&&path.length===3&&path[2]==="versions"&&method==="GET")return ok(await getInsightVersions(userId,uuid.parse(path[1]),insightPaging(url)));

@@ -1,0 +1,45 @@
+.findDate { display: flex; min-width: 0; flex-wrap: wrap; align-items: flex-end; gap: .75rem; margin-block-end: 1rem; }
+.filters { display: grid; min-width: 0; gap: .65rem; margin-block: .5rem 1.25rem; padding-block-end: 1rem; border-block-end: 1px solid var(--border); }
+.filterTitle { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.filterTitle h2 { font-size: .925rem; font-weight: 600; }
+.rangeControls { display: flex; min-width: 0; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.periods, .presets { display: flex; flex-wrap: wrap; max-width: 100%; gap: .25rem; }
+.periods button, .presets button { min-height: 44px; padding-inline: .65rem; white-space: normal; }
+.presets button { flex: 0 1 auto; min-width: 0; text-align: left; }
+.sourceField { flex: 0 1 10rem; }
+.sourceField button { width: 100%; min-height: 44px; }
+.customDates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); max-width: 25rem; gap: .75rem; }
+.trends { display: grid; min-width: 0; gap: .8rem; }
+.trends h2 { font-size: 1.2rem; font-weight: 650; }
+.metricPicker { min-width: 0; }
+.metricPicker > div { display: grid; gap: .65rem; }
+.metricPicker > div[hidden] { display: none; }
+.metricOptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .25rem .75rem; }
+.metricOptions label { display: flex; align-items: center; gap: .5rem; min-height: 44px; font-size: .875rem; }
+.chartGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 27rem), 1fr)); align-items: start; gap: 1rem; min-width: 0; }
+.chartCard { min-width: 0; padding-block: 1rem; gap: .75rem; box-shadow: none; }
+.chartHeader, .chartBody { padding-inline: 1rem; }
+.chartHeader { grid-template-rows: none; gap: .2rem; }
+.chartHeader h3 { font-size: 1.05rem; line-height: 1.25; }
+.chartBody { display: grid; min-width: 0; gap: .75rem; }
+.chartReadings { display: flex; flex-wrap: wrap; gap: .75rem 1rem; }
+.chartReadings > div { display: grid; gap: .2rem; min-width: 0; }
+.chartReadings dt, .chartReadings dd { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem; }
+.chartReadings dt, .chartReadings time { font-size: .775rem; color: var(--muted-foreground); }
+.chartReadings dd { padding-inline-start: .9rem; }
+.chartReadings dt:global(.sr-only) + dd { padding-inline-start: 0; }
+.chartReadings strong { font-size: 1.05rem; font-variant-numeric: tabular-nums; font-weight: 650; }
+.chartSwatch { display: inline-block; align-self: center; width: .55rem; border-top: 2px solid; }
+.baselineSwatch { display: inline-block; align-self: center; width: .55rem; height: .55rem; border: 1px solid var(--chart-4); background: color-mix(in oklab, var(--chart-4) 30%, transparent); }
+.chartPlot { width: 100%; height: clamp(11rem, 24vw, 15rem); min-width: 0; aspect-ratio: auto; }
+.chartValues { min-width: 0; border-block-start: 1px solid var(--border); }
+.chartValues summary { cursor: pointer; align-content: center; min-height: 44px; font-size: .875rem; }
+.chartValues th[scope="row"] { padding-inline: .5rem; font-weight: 500; text-align: start; }
+.chartValues td small { color: var(--muted-foreground); }
+
+@media (max-width: 600px) {
+  :is(.periods, .presets) button[data-slot="toggle-group-item"] {
+    border-inline-start-width: 1px;
+    border-radius: .5rem;
+  }
+}

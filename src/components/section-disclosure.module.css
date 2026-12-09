@@ -1,0 +1,17 @@
+.section { min-width: 0; scroll-margin-block: 24px; }
+.header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.heading { min-width: 0; flex: 1 1 180px; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; margin: 0; font-size: 1.05rem; font-weight: 650; line-height: 1.4; }
+.trigger { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 100%; padding: 6px 4px; border-radius: 5px; text-align: start; color: var(--foreground); cursor: pointer; }
+.trigger > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.trigger:hover { background: var(--muted); }
+.trigger:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+:global(html:not([data-keyboard="true"])) .heading:focus { outline: none; }
+:global(html[data-keyboard="true"]) .heading:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.summary { color: var(--muted-foreground); font-size: .8125rem; font-weight: 400; white-space: nowrap; }
+.chevron { flex: 0 0 18px; width: 18px; height: 18px; transform: rotate(-90deg); }
+.trigger[aria-expanded="true"] > .chevron { transform: rotate(0); }
+.icon { display: inline-flex; flex-shrink: 0; }
+.icon > svg { width: 18px; height: 18px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.description { max-width: 70ch; margin-block: 2px 12px; color: var(--muted-foreground); font-size: .875rem; line-height: 1.5; }
+.section > div:not([hidden]) { padding-block-start: 16px; }

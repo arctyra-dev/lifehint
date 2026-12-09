@@ -52,17 +52,18 @@ async function profileContext(tx:Transaction,userId:string){
   return {timeZone:String(profile.time_zone),today:new Intl.DateTimeFormat('sv-SE',{timeZone:profile.time_zone,year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date())};
 }
 export async function createHealthEventWithInsights(userId:string,input:HealthEventInput):Promise<HealthEvent>{
+  return await getDb().begin(tx=>createHealthEventWithInsightsTx(tx,userId,input)) as HealthEvent;
+}
+export async function createHealthEventWithInsightsTx(tx:Transaction,userId:string,input:HealthEventInput):Promise<HealthEvent>{
   const parsed=parseCreate(input),data=payload(parsed),inputHash=hash(data);
-  return await getDb().begin(async tx=>{
-    const context=await profileContext(tx,userId);
-    const previous=await replay(tx,userId,parsed.requestId,'create',inputHash);if(previous)return previous;
-    assertLocalDate(parsed.startDate,context.timeZone);
-    const [row]=await tx`insert into public.health_events(user_id,type,title,start_date,end_date,notes,symptoms,factors,actions) values(${userId},${data.type},${data.title},${data.startDate},${data.endDate},${data.notes},${tx.json(data.symptoms)},${tx.json(data.factors)},${tx.json(data.actions)}) returning *`;
-    const event=eventView(row);
-    await invalidateHealthEventIntervalTx(tx,userId,data.startDate,data.endDate,context.today);
-    await receipt(tx,userId,parsed.requestId,'create',inputHash,event);
-    return event;
-  }) as HealthEvent;
+  const context=await profileContext(tx,userId);
+  const previous=await replay(tx,userId,parsed.requestId,'create',inputHash);if(previous)return previous;
+  assertLocalDate(parsed.startDate,context.timeZone);
+  const [row]=await tx`insert into public.health_events(user_id,type,title,start_date,end_date,notes,symptoms,factors,actions) values(${userId},${data.type},${data.title},${data.startDate},${data.endDate},${data.notes},${tx.json(data.symptoms)},${tx.json(data.factors)},${tx.json(data.actions)}) returning *`;
+  const event=eventView(row);
+  await invalidateHealthEventIntervalTx(tx,userId,data.startDate,data.endDate,context.today);
+  await receipt(tx,userId,parsed.requestId,'create',inputHash,event);
+  return event;
 }
 export async function updateHealthEventWithInsights(userId:string,eventId:string,input:HealthEventPatch):Promise<HealthEvent>{
   return await getDb().begin(tx=>updateHealthEventWithInsightsTx(tx,userId,eventId,input)) as HealthEvent;

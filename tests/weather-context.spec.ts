@@ -18,7 +18,7 @@ async function fixture(page: Page, input: { weather: WeatherView | null; moon?: 
     const url = new URL(route.request().url());
     const endpoint = url.pathname.slice(5);
     const data = endpoint === "session" ? { user: { id: profile.userId, email: "synthetic-weather@example.test" }, profile, capabilities: { openai: false, garmin: false, frost: false }, budget: null }
-      : endpoint === "dashboard" ? dashboard
+      : endpoint === "day-context" ? {metrics:[],insight:dashboard.insight,connections:dashboard.connections}
         : endpoint === "day" ? { ...day, kind: url.searchParams.get("kind") ?? "day", weather: url.searchParams.get("kind") === "night" ? input.nightWeather ?? null : input.weather }
           : endpoint === "history" ? { days: [day] }
             : endpoint === "places" ? { places: [], stays: [] } : {};

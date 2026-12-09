@@ -17,6 +17,13 @@ export async function persistGarminTx(tx:Transaction,userId:string,result:Normal
     const [row]=await tx`insert into public.raw_records(user_id,source_provider,external_id,data,observed_at) values(${userId},'garmin',${raw.externalId},${tx.json(data as never)},${raw.observedAt??null}) on conflict(user_id,source_provider,external_id) do update set data=excluded.data,observed_at=excluded.observed_at,updated_at=now() returning id`;
     rawIds.set(raw.externalId,row.id);
   }
+  const missingDependencyIds = [...new Set(result.metrics.flatMap(metric => metric.rawDependencies ?? []))]
+    .filter(id => !rawIds.has(id));
+  if (missingDependencyIds.length) {
+    const rows = await tx`select id, external_id from public.raw_records where user_id=${userId}
+      and source_provider='garmin' and external_id=any(${missingDependencyIds}::text[])`;
+    for (const row of rows) rawIds.set(row.external_id, row.id);
+  }
   const link=async(table:string,id:string,externalId:string)=>{
     const rawId=rawIds.get(externalId);if(!rawId)return;
     await tx`insert into public.provenance(user_id,raw_record_id,target_table,target_id,data) select ${userId},${rawId},${table},${id},${tx.json({provider:"garmin",externalId})} where not exists(select 1 from public.provenance where user_id=${userId} and raw_record_id=${rawId} and target_table=${table} and target_id=${id})`;
@@ -24,10 +31,14 @@ export async function persistGarminTx(tx:Transaction,userId:string,result:Normal
   const changedDates=new Set<string>();
   for(const metric of result.metrics){
     const externalId=metric.source.externalId;if(!externalId)throw new Error("MISSING_SOURCE_ID");
-    const [prior]=await tx`select date,known_at::text as knowledge_version from public.daily_metrics where user_id=${userId} and source_provider='garmin' and external_id=${externalId} and code=${metric.code}`;
+    const [prior]=await tx`select date,known_at::text as knowledge_version,data->>'quality' as quality from public.daily_metrics where user_id=${userId} and source_provider='garmin' and external_id=${externalId} and code=${metric.code}`;
+    if (metric.code === "heart_rate_overnight_average" && metric.quality === "calculated" && prior?.quality === "observed") continue;
+    const dependencies = metric.rawDependencies ?? [];
+    if (dependencies.some(id => !rawIds.has(id))) throw new Error("MISSING_GARMIN_METRIC_DEPENDENCY");
     const raw=result.rawRecords.find(raw=>raw.externalId===externalId);
     const [row]=await tx`insert into public.daily_metrics(user_id,date,code,label,value,unit,data,source,source_provider,external_id,observed_at,local_time_zone) values(${userId},${metric.date},${metric.code},${metric.label},${metric.value},${metric.unit},${tx.json({quality:metric.quality??null})},${tx.json(stableSource(metric.source))},'garmin',${externalId},${raw?.observedAt??null},${raw?.timeZone??timeZone}) on conflict(user_id,source_provider,external_id,code) do update set date=excluded.date,label=excluded.label,value=excluded.value,unit=excluded.unit,data=excluded.data,source=excluded.source,observed_at=excluded.observed_at,local_time_zone=excluded.local_time_zone,updated_at=now() returning id,known_at::text as knowledge_version`;
     await link("daily_metrics",row.id,externalId);
+    for (const dependency of dependencies) await link("daily_metrics",row.id,dependency);
     if(!prior||prior.knowledge_version!==row.knowledge_version){changedDates.add(metric.date);if(prior)changedDates.add(dateText(prior.date));}
   }
   for(const sleep of result.sleepSessions){

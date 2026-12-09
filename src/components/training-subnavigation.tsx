@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import {usePathname} from 'next/navigation';
 import {useId,useState} from 'react';
-import {ChevronDown,ChevronRight,ListTree} from 'lucide-react';
+import {ChevronDown,ChevronRight,ClipboardList,Dumbbell,ListTree} from 'lucide-react';
 import type {WorkoutProgram,WorkoutTemplateSummary} from '@/domain/workouts';
 import {Button} from './ui/button';
 import {Sheet,SheetTrigger,SheetContent,SheetHeader,SheetTitle,SheetDescription} from './ui/sheet';
@@ -11,9 +11,9 @@ import styles from './training-subnavigation.module.css';
 
 export function TrainingNavigation() {
   const path=usePathname();
-  return <nav aria-label="Trening" className="mb-5 flex flex-wrap gap-2">{[{href:'/training',label:'Økter'},{href:'/training/exercises',label:'Øvelser'}].map(({href,label})=>{
+  return <nav aria-label="Trening" className="flex flex-wrap gap-2">{[{href:'/training',label:'Økter',icon:ClipboardList},{href:'/training/exercises',label:'Øvelser',icon:Dumbbell}].map(({href,label,icon:Icon})=>{
     const selected=path===href||(href!=='/training'&&path.startsWith(`${href}/`));
-    return <Button key={href} asChild variant={selected?'secondary':'ghost'}><Link href={href} aria-current={selected?'page':undefined}>{label}</Link></Button>;
+    return <Button key={href} asChild variant={selected?'secondary':'ghost'} className="min-h-11"><Link href={href} aria-current={selected?'page':undefined}><Icon aria-hidden="true"/>{label}</Link></Button>;
   })}</nav>;
 }
 
@@ -49,5 +49,5 @@ export function TrainingSubnavigation({path,programs,templates,loading,error,ret
 
 export function TrainingMobileMenu(props:TrainingMenuData) {
   const [open,setOpen]=useState(false);
-  return <Sheet open={open} onOpenChange={setOpen}><SheetTrigger asChild><Button type="button" variant="outline" size="icon" className="size-10 lg:hidden" aria-label="Åpne treningsmeny"><ListTree aria-hidden="true"/></Button></SheetTrigger><SheetContent side="left" className="w-[min(90vw,24rem)] overflow-y-auto"><SheetHeader><SheetTitle>Treningsmeny</SheetTitle><SheetDescription>Oppsett og økter</SheetDescription></SheetHeader><nav className="px-4 pb-6" aria-label="Treningsmeny"><TrainingSubnavigation {...props} onNavigate={()=>setOpen(false)}/></nav></SheetContent></Sheet>;
+  return <Sheet open={open} onOpenChange={setOpen}><SheetTrigger asChild><Button type="button" variant="outline" className="min-h-11 lg:hidden" aria-label="Åpne treningsmeny"><ListTree aria-hidden="true"/>Treningsmeny</Button></SheetTrigger><SheetContent side="left" className="w-[min(90vw,24rem)] overflow-y-auto"><SheetHeader><SheetTitle>Treningsmeny</SheetTitle><SheetDescription>Oppsett og økter</SheetDescription></SheetHeader><nav className="px-4 pb-6" aria-label="Treningsmeny"><TrainingSubnavigation {...props} onNavigate={()=>setOpen(false)}/></nav></SheetContent></Sheet>;
 }

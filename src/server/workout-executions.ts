@@ -29,8 +29,28 @@ async function associateTx(tx:Transaction,userId:string,executionId:string,templ
   await tx`update public.activity_workout_links set template_id=null,version_id=null,version_origin=null,execution_id=null where user_id=${userId} and execution_id=${executionId} ${activityId?tx`and activity_id<>${activityId}`:tx``}`;
   if(activityId)await tx`insert into public.activity_workout_links(user_id,activity_id,template_id,version_id,version_origin,execution_id) values(${userId},${activityId},${templateId},${versionId},'execution',${executionId}) on conflict(user_id,activity_id) do update set template_id=excluded.template_id,version_id=excluded.version_id,version_origin=excluded.version_origin,execution_id=excluded.execution_id`;
 }
-export async function createWorkoutExecution(userId:string,templateId:string,raw:WorkoutExecutionInput):Promise<WorkoutExecution>{const input=workoutExecutionInputSchema.parse(raw),operation=`workout-execution:create:${templateId}`;return withUser(userId,async tx=>{await lockOwner(tx,userId);const replay=await receipt(tx,userId,input.requestId,operation,input);if(replay)return present(await rowTx(tx,userId,replay.executionId));const version=await versionTx(tx,userId,templateId,input.versionId,true);validateActual(input,version);const [row]=await tx`insert into public.workout_executions(user_id,template_id,version_id,observed_at,time_zone,local_date,notes,exercises) values(${userId},${templateId},${input.versionId},${input.observedAt},${input.timeZone},(${input.observedAt}::timestamptz at time zone ${input.timeZone})::date,${input.notes},${tx.json(input.exercises)}) returning id`;await associateTx(tx,userId,row.id,templateId,input.versionId,input.activityId);await saveReceipt(tx,userId,input.requestId,operation,input,row.id);return present(await rowTx(tx,userId,row.id));});}
-export async function getWorkoutExecution(userId:string,id:string):Promise<WorkoutExecution>{return withUser(userId,async tx=>present(await rowTx(tx,userId,id)));}
+export async function createWorkoutExecution(userId:string,templateId:string,raw:WorkoutExecutionInput):Promise<WorkoutExecution>{
+  return withUser(userId,tx=>createWorkoutExecutionTx(tx,userId,templateId,raw));
+}
+export async function createWorkoutExecutionTx(tx:Transaction,userId:string,templateId:string,raw:WorkoutExecutionInput):Promise<WorkoutExecution>{
+  const input=workoutExecutionInputSchema.parse(raw),operation=`workout-execution:create:${templateId}`;
+  await lockOwner(tx,userId);
+  const replay=await receipt(tx,userId,input.requestId,operation,input);
+  if(replay)return getWorkoutExecutionTx(tx,userId,replay.executionId);
+  const version=await versionTx(tx,userId,templateId,input.versionId,true);
+  validateActual(input,version);
+  const [row]=await tx`insert into public.workout_executions(user_id,template_id,version_id,observed_at,time_zone,local_date,notes,exercises)
+    values(${userId},${templateId},${input.versionId},${input.observedAt},${input.timeZone},(${input.observedAt}::timestamptz at time zone ${input.timeZone})::date,${input.notes},${tx.json(input.exercises)}) returning id`;
+  await associateTx(tx,userId,row.id,templateId,input.versionId,input.activityId);
+  await saveReceipt(tx,userId,input.requestId,operation,input,row.id);
+  return getWorkoutExecutionTx(tx,userId,row.id);
+}
+export async function getWorkoutExecution(userId:string,id:string):Promise<WorkoutExecution>{
+  return withUser(userId,tx=>getWorkoutExecutionTx(tx,userId,id));
+}
+export async function getWorkoutExecutionTx(tx:Transaction,userId:string,id:string):Promise<WorkoutExecution>{
+  return present(await rowTx(tx,userId,id));
+}
 export async function listWorkoutExecutions(userId:string,templateId:string,options:{limit?:number;cursor?:string;versionId?:string}={}):Promise<{executions:WorkoutExecution[];nextCursor:string|null}>{
   const limit=z.number().int().min(1).max(50).parse(options.limit??20);let cursor:{observedAt:string;id:string}|null=null;
   if(options.cursor)try{cursor=z.object({observedAt:z.iso.datetime(),id:z.string().uuid()}).strict().parse(JSON.parse(Buffer.from(options.cursor,"base64url").toString("utf8")));}catch{throw new HttpError(400,"INVALID_CURSOR","Hent listen på nytt.");}
@@ -45,21 +65,22 @@ export async function listWorkoutExecutions(userId:string,templateId:string,opti
   });
 }
 export async function updateWorkoutExecution(userId:string,id:string,raw:WorkoutExecutionUpdateInput):Promise<WorkoutExecution>{
+  return withUser(userId,tx=>updateWorkoutExecutionTx(tx,userId,id,raw));
+}
+export async function updateWorkoutExecutionTx(tx:Transaction,userId:string,id:string,raw:WorkoutExecutionUpdateInput):Promise<WorkoutExecution>{
   const input=workoutExecutionUpdateSchema.parse(raw),operation=`workout-execution:update:${id}`;
-  return withUser(userId,async tx=>{
-    await lockOwner(tx,userId);
-    const replay=await receipt(tx,userId,input.requestId,operation,input),row=await rowTx(tx,userId,id);
-    if(replay)return present(row);
-    if(Number(row.revision)!==input.expectedRevision)throw conflict();
-    if(input.versionId&&input.versionId!==row.version_id)throw new HttpError(400,"IMMUTABLE_VERSION","Gjennomføringen beholder den valgte øktversjonen.");
-    const associationChanged=(row.activity_id??null)!==input.activityId;
-    const version=await versionTx(tx,userId,String(row.template_id),String(row.version_id),associationChanged&&input.activityId!==null);
-    validateActual(input,version);
-    await associateTx(tx,userId,id,String(row.template_id),String(row.version_id),input.activityId);
-    await tx`update public.workout_executions set observed_at=${input.observedAt},time_zone=${input.timeZone},notes=${input.notes},exercises=${tx.json(input.exercises)},association_revision=association_revision+${associationChanged?1:0} where user_id=${userId} and id=${id}`;
-    await saveReceipt(tx,userId,input.requestId,operation,input,id);
-    return present(await rowTx(tx,userId,id));
-  });
+  await lockOwner(tx,userId);
+  const replay=await receipt(tx,userId,input.requestId,operation,input),row=await rowTx(tx,userId,id);
+  if(replay)return present(row);
+  if(Number(row.revision)!==input.expectedRevision)throw conflict();
+  if(input.versionId&&input.versionId!==row.version_id)throw new HttpError(400,"IMMUTABLE_VERSION","Gjennomføringen beholder den valgte øktversjonen.");
+  const associationChanged=(row.activity_id??null)!==input.activityId;
+  const version=await versionTx(tx,userId,String(row.template_id),String(row.version_id),associationChanged&&input.activityId!==null);
+  validateActual(input,version);
+  await associateTx(tx,userId,id,String(row.template_id),String(row.version_id),input.activityId);
+  await tx`update public.workout_executions set observed_at=${input.observedAt},time_zone=${input.timeZone},notes=${input.notes},exercises=${tx.json(input.exercises)},association_revision=association_revision+${associationChanged?1:0} where user_id=${userId} and id=${id}`;
+  await saveReceipt(tx,userId,input.requestId,operation,input,id);
+  return getWorkoutExecutionTx(tx,userId,id);
 }
 export async function deleteWorkoutExecution(userId:string,id:string,raw:WorkoutExecutionDeleteInput):Promise<{id:string;deleted:true;revision:number}>{
   const input=workoutExecutionDeleteSchema.parse(raw),operation=`workout-execution:delete:${id}`;

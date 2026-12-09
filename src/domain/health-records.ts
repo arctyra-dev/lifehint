@@ -17,7 +17,7 @@ export type HealthPreferenceMetadataPatch=z.infer<typeof healthPreferenceMetadat
 export const healthRecordInputSchema=z.discriminatedUnion("kind",[
   z.object({...common,kind:z.literal("condition"),severity:text,frequency:text,...recordDates}).strict(),
   z.object({...common,kind:z.literal("regimen"),subtype:z.enum(["medication","supplement"]),dose:value,unit:text,frequency:text,intakeTime:text,...recordDates}).strict(),
-  z.object({...common,kind:z.literal("lab"),value,unit:text,operator:z.string().max(30).nullable().optional(),labGroupId:z.string().uuid().nullable().optional()}).strict(),
+  z.object({...common,kind:z.literal("lab"),value,unit:text,operator:z.string().max(30).nullable().optional(),referenceRange:text,labGroupId:z.string().uuid().nullable().optional()}).strict(),
   z.object({...common,kind:z.literal("goal"),goalCategory:goalCategorySchema.optional()}).strict(),
   z.object({...common,kind:z.literal("preference"),subtype:z.enum(["food","training"]),...preferenceMetadata}).strict(),
   z.object({...common,kind:z.literal("archive"),needsReview:z.literal(true)}).strict(),
@@ -38,7 +38,7 @@ export function mergeHealthMetadata(previous:Record<string,unknown>,metadata:{go
 /** Edits replace only typed fields; original import details and identity remain server-owned. */
 export function mergeHealthRecordData(previous:Record<string,unknown>,input:HealthRecordInput):Record<string,unknown>{
   const next:Record<string,unknown>={...previous,name:input.name,notes:input.notes,...(input.date!==undefined?{date:input.date}:{})};
-  if(input.kind==="lab")for(const key of ["value","unit","operator"] as const)if(input[key]!==undefined)Object.assign(next,{[key]:input[key]});
+  if(input.kind==="lab")for(const key of ["value","unit","operator","referenceRange"] as const)if(input[key]!==undefined)Object.assign(next,{[key]:input[key]});
   if(input.kind==="regimen"){
     const details={...(typeof previous.details==="object"&&previous.details&&!Array.isArray(previous.details)?previous.details:{})};
     for(const key of ["dose","frequency","intakeTime"] as const)if(input[key]!==undefined)Object.assign(details,{[key]:input[key]});

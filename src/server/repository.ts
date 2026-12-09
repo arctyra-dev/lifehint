@@ -3,7 +3,7 @@ import { getReviewedWorkoutMappings } from "./workout-reconciliation";
 import type { LegacyClinicalSource } from "../domain/legacy-workouts";
 import { clinicalRecordView } from "./health-records";
 import {listLabGroups} from './lab-groups';
-import type { DailyEntry, DayView, EntryInput, EntryKind, ProfileView, UserProfile, ConnectionView, Insight, InsightListItem, InsightListPage, SourceRef, TimeZoneSource } from "@/contracts";
+import type { DailyEntry, DayView, DayContextView, Metric, EntryInput, EntryKind, ProfileView, UserProfile, ConnectionView, Insight, InsightListItem, InsightListPage, SourceRef, SleepSession, TimeZoneSource } from "@/contracts";
 import { entryInputSchema } from "@/contracts";
 import { getDb, type Transaction } from "./db";
 import { HttpError, assertLocalDate,assertCalendarDate } from "./validation";
@@ -13,10 +13,14 @@ export { placeView } from "./places";
 import { selectCanonicalActivities,selectCanonicalMetrics,selectCanonicalSleep } from "./source-selection";
 import { invalidateAndScheduleInsightsTx } from "./insight-refresh";
 import { calculateMoon } from "../domain/moon";
+import { garminHrvContext } from "../domain/garmin-hrv";
+import { readHistoryRange } from "../domain/history-read";
 import { dayStayWeatherWindow,stayWeatherWindow } from "../worker/weather-windows";
 import { localDate,localDayWindow } from "../worker/policy";
 import { validateCaptureRefsTx,recordCaptureSaveTx } from "./capture-receipts";
 import { reconciliationDataHash } from "../lib/reconciliation-hash";
+import { historyMeasurementPeriod } from "../lib/history-chart";
+import { isSleepDuration } from "../lib/metric-display";
 
 type Row=Record<string,unknown>;
 const iso=(value:unknown)=>new Date(value as string).toISOString();
@@ -68,7 +72,9 @@ export async function saveEntryTx(tx:Transaction,userId:string,input:EntryInput,
   return snapshot;
 }
 export async function undoEntry(userId:string,id:string,revision:number,requestId:string) {
-  return getDb().begin(async tx=>{
+  await getDb().begin(tx => undoEntryTx(tx, userId, id, revision, requestId));
+}
+export async function undoEntryTx(tx:Transaction,userId:string,id:string,revision:number,requestId:string,source?:SourceRef) {
     await tx`select user_id from public.profiles where user_id=${userId} for update`;
     const [replay]=await tx`select id from public.entry_revisions where user_id=${userId} and request_id=${requestId}`;if(replay)return;
     const [row]=await tx`select * from public.daily_entries where user_id=${userId} and id=${id} for update`;
@@ -77,21 +83,159 @@ export async function undoEntry(userId:string,id:string,revision:number,requestI
     const [target]=await tx`select prior_snapshot,prior_time_zone,prior_time_zone_source from public.entry_revisions where user_id=${userId} and entry_id=${id} and revision=${revision}`;
     const prior=target?.prior_snapshot as (DailyEntry&{placeVersionId?:string|null})|null;
     const zone=prior?.timeZone??target?.prior_time_zone;
-    await saveEntryTx(tx,userId,{date:dateString(row.date),kind:row.kind,energy:prior?.energy??null,quality:prior?.quality??null,sleepingArrangement:prior?.sleepingArrangement??null,note:prior?.note??"",factors:prior?.factors??[],symptoms:prior?.symptoms??[],placeId:prior?.placeId??null,rememberedLater:prior?.rememberedLater??false,expectedRevision:revision,requestId},prior?.placeVersionId,undefined,zone?{timeZone:zone,timeZoneSource:prior?.timeZoneSource??target.prior_time_zone_source}:undefined);
-  });
+    return saveEntryTx(tx,userId,{date:dateString(row.date),kind:row.kind,energy:prior?.energy??null,quality:prior?.quality??null,sleepingArrangement:prior?.sleepingArrangement??null,note:prior?.note??"",factors:prior?.factors??[],symptoms:prior?.symptoms??[],placeId:prior?.placeId??null,rememberedLater:prior?.rememberedLater??false,expectedRevision:revision,requestId},prior?.placeVersionId,source,zone?{timeZone:zone,timeZoneSource:prior?.timeZoneSource??target.prior_time_zone_source}:undefined);
 }
-export async function getDay(userId:string,date:string,kind:EntryKind):Promise<DayView>{
-  const db=getDb();
-  const contextData=await registrationContext(db,userId,date,kind);
-  const [[entry],metrics,sleep,activities,events,[zoneContext]]=await Promise.all([
-    db`select * from public.daily_entries where user_id=${userId} and date=${date} and kind=${kind}`,
-    db`select * from public.daily_metrics where user_id=${userId} and date=${date}`,
-    db`select * from public.sleep_sessions where user_id=${userId} and night_date=${date}`,
-    db`select a.*,l.template_id as workout_template_id,l.revision as workout_revision,l.known_at as workout_known_at,coalesce(v.name,t.name) as workout_template_name,l.version_id as workout_version_id,v.version as workout_version_number,l.version_origin as workout_version_origin,l.execution_id as workout_execution_id,coalesce(t.archived_at,p.archived_at) as workout_archived_at from public.activities a left join public.activity_workout_links l on l.user_id=a.user_id and l.activity_id=a.id left join public.workout_templates t on t.user_id=l.user_id and t.id=l.template_id left join public.workout_versions v on v.user_id=l.user_id and v.id=l.version_id left join public.workout_programs p on p.user_id=t.user_id and p.id=t.program_id where a.user_id=${userId} and (a.start_at at time zone a.local_time_zone)::date=${date} order by a.start_at`,
-    db`select * from public.health_events where user_id=${userId} and start_date<=${date} and (end_date is null or end_date>=${date})`,
-    db`select p.time_zone,(select v.data->>'timeZone' from public.daily_entries e join public.place_versions v on v.user_id=e.user_id and v.id=e.place_version_id where e.user_id=p.user_id and e.date=${date} and e.kind=${kind}) as entry_time_zone from public.profiles p where p.user_id=${userId}`
+function dayMetricViews(rows:Row[]):Metric[] {
+  return selectCanonicalMetrics(rows.map(row=>({...row.data as Metric,code:String(row.code),label:String(row.label||row.code),value:row.value as number|null,unit:String(row.unit),date:dateString(row.date),source:{...row.source as SourceRef,knownAt:iso(row.known_at)}})));
+}
+
+function groupRowsByDate<T>(rows: T[], dateOf: (row: T) => unknown) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const date = dateString(dateOf(row));
+    const group = groups.get(date);
+    if (group) group.push(row);
+    else groups.set(date, [row]);
+  }
+  return groups;
+}
+
+function sleepView(row: Row): SleepSession {
+  const restlessness = ["EXCELLENT", "GOOD", "FAIR", "POOR"].includes(String(row.restlessness))
+    ? row.restlessness as SleepSession["restlessness"] : undefined;
+  return {
+    ...row.data as Partial<SleepSession>, id: String(row.id), nightDate: dateString(row.night_date),
+    startAt: row.start_at ? iso(row.start_at) : null, endAt: row.end_at ? iso(row.end_at) : null,
+    durationSeconds: row.duration_seconds as number | null, score: row.score as number | null,
+    timeZone: row.local_time_zone as string, restlessness, source: { ...row.source as SourceRef, knownAt: iso(row.known_at) },
+  };
+}
+
+/** Chart-only projection. Date cards still use the full history route, including activities and source context. */
+async function readHistoryTrends(userId: string, from: string, to: string, span: number, source: SourceRef["provider"] | null, signal?: AbortSignal) {
+  const db = getDb();
+  const [metricRows, sleepRows, ratings] = await Promise.all([
+    db`select m.*, r.data#>'{payload,hrvSummary}' as hrv_summary
+      from public.daily_metrics m
+      left join public.raw_records r on m.code='hrv_7day' and m.unit='ms'
+        and m.source_provider='garmin' and r.user_id=m.user_id and r.source_provider=m.source_provider
+        and r.external_id=m.external_id and r.external_id='hrv:'||m.date::text
+        and r.data->>'kind'='hrv' and r.data->>'localDate'=m.date::text
+      where m.user_id=${userId} and m.date between ${from} and ${to}
+        and (${source}::text is null or m.source_provider=${source})`,
+    db`select * from public.sleep_sessions where user_id=${userId} and night_date between ${from} and ${to}
+      and (${source}::text is null or source_provider=${source})`,
+    db`select date,kind,energy,quality,source from public.daily_entries where user_id=${userId} and date between ${from} and ${to}
+      and (${source}::text is null or source->>'provider'=${source})`,
   ]);
-  const chosenSleep=selectCanonicalSleep(sleep.map(r=>({...r.data,id:r.id,nightDate:dateString(r.night_date),startAt:r.start_at?iso(r.start_at):null,endAt:r.end_at?iso(r.end_at):null,durationSeconds:r.duration_seconds,score:r.score,source:{...r.source,knownAt:iso(r.known_at)}})));
+  signal?.throwIfAborted();
+  const metrics = groupRowsByDate(metricRows, row => row.date);
+  const sleeps = groupRowsByDate(sleepRows, row => row.night_date);
+  const ratingByPeriod = new Map(ratings.map(rating => [`${dateString(rating.date)}:${rating.kind}`, rating]));
+  return readHistoryRange<DayView>(from, span, async (date, kind) => {
+    const night = kind === "night";
+    const sleep = night ? selectCanonicalSleep((sleeps.get(date) ?? []).map(sleepView)) : null;
+    const metricRowsForDate = metrics.get(date) ?? [];
+    const readings = dayMetricViews(metricRowsForDate).filter(metric => historyMeasurementPeriod(metric.code) === kind);
+    const rollingHrv = night ? readings.find(metric => metric.code === "hrv_7day" && metric.unit === "ms" && metric.source.provider === "garmin") : undefined;
+    const rawHrv = rollingHrv && metricRowsForDate.find(row => row.hrv_summary && row.external_id === rollingHrv.source.externalId);
+    const garminHrv = rawHrv ? garminHrvContext(rawHrv.hrv_summary, rollingHrv) : null;
+    if (sleep?.durationSeconds != null && !readings.some(metric => isSleepDuration(metric) && metric.value != null)) {
+      readings.push({ code: "sleep_duration", label: "Søvnlengde", date, value: sleep.durationSeconds, unit: "s", source: sleep.source });
+    }
+    if (sleep?.score != null && !readings.some(metric => metric.code === "sleep_score" && metric.value != null)) {
+      readings.push({ code: "sleep_score", label: "Søvnscore", date, value: sleep.score, unit: "score", source: sleep.source });
+    }
+    const rating = ratingByPeriod.get(`${date}:${kind}`);
+    const value = (night ? rating?.quality : rating?.energy) as number | null | undefined;
+    if (rating && value != null) {
+      readings.push({ code: night ? "journal_quality" : "journal_energy", label: night ? "Opplevd søvn" : "Energi", date, value, unit: "av 5", source: rating.source as SourceRef });
+    }
+    return { date, kind, metrics: readings, sleep, entry: null, activities: [], events: [], weather: null, ...(garminHrv?.baseline ? { garminHrv } : {}) };
+  }, signal);
+}
+
+/** Read shared facts once per request. Period-specific location and weather still use the detail rules. */
+async function loadDayRange(userId: string, from: string, to: string) {
+  const db = getDb();
+  const [entries, metrics, sleep, activities, events, [profile]] = await Promise.all([
+    db`select e.*, v.data->>'timeZone' as entry_time_zone from public.daily_entries e
+      left join public.place_versions v on v.user_id=e.user_id and v.id=e.place_version_id
+      where e.user_id=${userId} and e.date between ${from} and ${to}`,
+    db`select * from public.daily_metrics where user_id=${userId} and date between ${from} and ${to}`,
+    db`select s.*, r.data#>>'{payload,sleepScores,restlessness,qualifierKey}' as restlessness
+      from public.sleep_sessions s
+      left join public.raw_records r on r.user_id=s.user_id and r.source_provider='garmin'
+        and s.source_provider=r.source_provider and r.external_id=s.external_id
+        and r.data->>'localDate'=s.night_date::text
+      where s.user_id=${userId} and s.night_date between ${from} and ${to}`,
+    db`select a.*,(a.start_at at time zone a.local_time_zone)::date as activity_date,
+      l.template_id as workout_template_id,l.revision as workout_revision,l.known_at as workout_known_at,
+      coalesce(v.name,t.name) as workout_template_name,l.version_id as workout_version_id,v.version as workout_version_number,
+      l.version_origin as workout_version_origin,l.execution_id as workout_execution_id,coalesce(t.archived_at,p.archived_at) as workout_archived_at
+      from public.activities a
+      left join public.activity_workout_links l on l.user_id=a.user_id and l.activity_id=a.id
+      left join public.workout_templates t on t.user_id=l.user_id and t.id=l.template_id
+      left join public.workout_versions v on v.user_id=l.user_id and v.id=l.version_id
+      left join public.workout_programs p on p.user_id=t.user_id and p.id=t.program_id
+      where a.user_id=${userId} and (a.start_at at time zone a.local_time_zone)::date between ${from} and ${to}
+      order by a.start_at`,
+    db`select * from public.health_events where user_id=${userId} and start_date<=${to} and (end_date is null or end_date>=${from})`,
+    db`select time_zone from public.profiles where user_id=${userId}`,
+  ]);
+  const entryByPeriod = new Map(entries.map(entry => [`${dateString(entry.date)}:${entry.kind}`, entry]));
+  const metricsByDate = groupRowsByDate(metrics, row => row.date);
+  const sleepByDate = groupRowsByDate(sleep, row => row.night_date);
+  const activitiesByDate = groupRowsByDate(activities, row => row.activity_date);
+  const eventDates = events.map(event => ({ event, start: dateString(event.start_date), end: event.end_date ? dateString(event.end_date) : null }));
+  return (date: string, kind: EntryKind) => {
+    const entry = entryByPeriod.get(`${date}:${kind}`);
+    return {
+      entry,
+      metrics: metricsByDate.get(date) ?? [],
+      sleep: sleepByDate.get(date) ?? [],
+      activities: activitiesByDate.get(date) ?? [],
+      events: eventDates.filter(({ start, end }) => start <= date && (end === null || end >= date)).map(({ event }) => event),
+      zoneContext: { time_zone: profile?.time_zone, entry_time_zone: entry?.entry_time_zone },
+    };
+  };
+}
+
+type DayRangeRead = Awaited<ReturnType<typeof loadDayRange>>;
+
+export async function getHistory(userId: string, from: string, to: string, signal?: AbortSignal, trends?: { source: SourceRef["provider"] | null }) {
+  signal?.throwIfAborted();
+  assertCalendarDate(from);
+  assertCalendarDate(to);
+  const span = (Date.parse(to) - Date.parse(from)) / 86_400_000;
+  if (span < 0 || span > 366) throw new HttpError(400, "INVALID_RANGE", "Velg opptil ett år av gangen.");
+  if (trends) return readHistoryTrends(userId, from, to, span, trends.source, signal);
+  const read = await loadDayRange(userId, from, to);
+  return readHistoryRange(from, span, (date, kind) => readDay(userId, date, kind, read), signal);
+}
+
+export function getDay(userId: string, date: string, kind: EntryKind) {
+  return readDay(userId, date, kind);
+}
+
+async function readDay(userId: string, date: string, kind: EntryKind, range?: DayRangeRead): Promise<DayView> {
+  assertCalendarDate(date);
+  const db = getDb();
+  const hrvSourceId = `hrv:${date}`;
+  const [contextData, read, [rawHrv]] = await Promise.all([
+    registrationContext(db, userId, date, kind),
+    range ?? loadDayRange(userId, date, date),
+    kind === "day" && !range
+      ? db`select data#>'{payload,hrvSummary}' as summary from public.raw_records
+        where user_id=${userId} and source_provider='garmin' and external_id=${hrvSourceId}
+          and data->>'kind'='hrv' and data->>'localDate'=${date}`
+      : [],
+  ]);
+  const { entry, metrics, sleep, activities, events, zoneContext } = read(date, kind);
+  const dayMetrics = dayMetricViews(metrics);
+  const garminHrv = rawHrv ? garminHrvContext(rawHrv.summary, dayMetrics.find(metric =>
+    metric.code === "hrv_7day" && metric.unit === "ms" && metric.source.provider === "garmin" && metric.source.externalId === hrvSourceId)) : null;
+  const chosenSleep=selectCanonicalSleep(sleep.map(sleepView));
   const measuredWindow=kind==="night"&&chosenSleep?.startAt&&chosenSleep.endAt&&Date.parse(chosenSleep.endAt)>Date.parse(chosenSleep.startAt);
   const nightStart=measuredWindow?chosenSleep.startAt:null; const nightEnd=measuredWindow?chosenSleep.endAt:null;
   // Daytime summaries may describe a partial stay. Night-to still requires the
@@ -137,10 +281,10 @@ export async function getDay(userId:string,date:string,kind:EntryKind):Promise<D
     moonZone=stays.find(stay=>kind==='day'?dayStayWeatherWindow(date,stay.time_zone,{startAt:iso(stay.start_at),endAt:stay.end_at?iso(stay.end_at):null}):stayWeatherWindow(date,kind,stay.time_zone,{startAt:iso(stay.start_at),endAt:stay.end_at?iso(stay.end_at):null},measured))?.time_zone??zoneContext?.time_zone;
   }
   return {date,kind,entry:entry?entryView(entry):null,registrationContext:contextData.context,stays:contextData.stays,moon:moonZone?calculateMoon(date,moonZone):null,
-    metrics:selectCanonicalMetrics(metrics.map(r=>({...r.data,code:r.code,label:r.label||r.code,value:r.value,unit:r.unit,date:dateString(r.date),source:{...r.source,knownAt:iso(r.known_at)}}))),
+    metrics:dayMetrics,
     sleep:chosenSleep,
     activities:selectCanonicalActivities(activities.map(r=>({...r.data,id:r.id,name:r.name,type:r.type,startAt:iso(r.start_at),durationSeconds:r.duration_seconds,distanceMeters:r.distance_meters,source:{...r.source,knownAt:iso(r.known_at)},...(r.source_provider==='garmin'?{workout:{templateId:r.workout_template_id??null,templateName:r.workout_template_name??null,archived:!!r.workout_archived_at,revision:Number(r.workout_revision??0),knownAt:r.workout_known_at?iso(r.workout_known_at):null,versionId:r.workout_version_id??undefined,versionNumber:r.workout_version_number==null?undefined:Number(r.workout_version_number),versionOrigin:r.workout_version_origin??undefined,executionId:r.workout_execution_id??undefined}}:{})}))),
-    weather:weatherView,events:events.map(eventView)};
+    weather:weatherView,events:events.map(eventView),...(kind === "day" && !range ? { garminHrv } : {})};
 }
 export function eventView(r:Row):DayView["events"][number]{return {id:String(r.id),type:r.type as "illness",title:String(r.title),startDate:dateString(r.start_date),endDate:r.end_date?dateString(r.end_date):null,notes:String(r.notes),symptoms:(r.symptoms??[]) as never,factors:(r.factors??[]) as never,actions:(r.actions??[]) as never,revision:Number(r.revision??1),source:r.source as never,importConflict:Boolean(r.import_conflict)};}
 export async function getConnections(userId:string){const rows=await getDb()`select * from private.connections where user_id=${userId}`;return rows.map(connectionView);}
@@ -198,4 +342,13 @@ export async function getProfile(profile:UserProfile):Promise<ProfileView>{
   const group=(kind:string)=>rows.filter(row=>row.kind===kind).map(row=>({...clinicalRecordView(row),reviewedMapping:reviewed.get(String(row.id))}));
   return {profile,conditions:group('condition'),regimens:group('regimen'),labResults:group('lab'),labGroups:await listLabGroups(profile.userId),goals:group('goal'),preferences:group('preference'),archive:[]};
 }
-export async function getDashboard(profile:UserProfile,date:string){const day=await getDay(profile.userId,date,"day");const [current]=await getDb()`select id,date,version,superseded,known_at,data - 'inputs' - 'contextInputs' as data from public.insight_snapshots where user_id=${profile.userId} and date=${date} and not superseded order by case data->>'category' when 'possible_relationship' then 0 when 'observation' then 1 else 2 end,version desc,id desc limit 1`;const jobs=await getDb()`select * from private.jobs where user_id=${profile.userId} order by created_at desc limit 10`;return {...day,profile,insight:current?insightDetail(current):null,recentEvents:day.events,connections:await getConnections(profile.userId),jobs:jobs.map(jobView)};}
+async function currentDailyInsight(userId:string,date:string) {
+  const [current]=await getDb()`select id,date,version,superseded,known_at,data - 'inputs' - 'contextInputs' as data from public.insight_snapshots where user_id=${userId} and date=${date} and not superseded order by case data->>'category' when 'possible_relationship' then 0 when 'observation' then 1 else 2 end,version desc,id desc limit 1`;
+  return current?insightDetail(current):null;
+}
+export async function getDayContext(userId:string,date:string):Promise<DayContextView> {
+  assertCalendarDate(date);
+  const [insight,connections,metrics]=await Promise.all([currentDailyInsight(userId,date),getConnections(userId),getDb()`select * from public.daily_metrics where user_id=${userId} and date=${date}`]);
+  return {metrics:dayMetricViews(metrics),insight,connections};
+}
+export async function getDashboard(profile:UserProfile,date:string){const day=await getDay(profile.userId,date,"day");const insight=await currentDailyInsight(profile.userId,date);const jobs=await getDb()`select * from private.jobs where user_id=${profile.userId} order by created_at desc limit 10`;return {...day,profile,insight,recentEvents:day.events,connections:await getConnections(profile.userId),jobs:jobs.map(jobView)};}

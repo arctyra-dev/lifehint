@@ -1,32 +1,169 @@
 "use client";
-import Link from 'next/link';
-import dynamic from 'next/dynamic';
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
-import { ArrowUpRight, Moon, Sun } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Field, FieldLabel } from '@/components/ui/field';
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Tabs,TabsContent,TabsList,TabsTrigger } from '@/components/ui/tabs';
-import { Checkbox } from '@/components/ui/checkbox';
-import { EmptyState,ErrorState,Loading,PageHeading } from '@/components/common';
-import { useResource,localDate,shiftDate,formatDate } from '@/hooks/use-resource';
-import { useSession } from '@/components/providers';
-import type { DayView } from '@/contracts';
-import { filterHistoryMetrics,filterHistorySource,groupHistoryDates,validHistoryDate,visibleHistoryMetrics,hasHistoryData } from './history-model';
-const sources=[['all','Alle kilder'],['manual','Egenregistrert'],['garmin','Garmin'],['sheet','Søvnhistorikk'],['prototype','Importert'],['demo','Syntetisk demo'],['met','MET'],['frost','Frost']];
-const HistoryCharts=dynamic(()=>import('@/components/data-views').then(module=>module.HistoryCharts),{loading:()=> <Loading/>});
-function DiarySummary({day,kind}:{day?:DayView;kind:'day'|'night'}){const value=kind==='day'?day?.entry?.energy:day?.entry?.quality;return <div className="min-w-0 space-y-1"><p className="flex items-center gap-2 text-sm font-medium">{kind==='night'?<Moon className="size-4" aria-hidden="true"/>:<Sun className="size-4" aria-hidden="true"/>}{kind==='night'?'Natten til':'Dagen'}</p><p className="subtle">{value!=null?`${kind==='day'?'Energi':'Opplevd søvn'} ${value} av 5`:day?.entry?'Ikke vurdert':'Ingen egenregistrering'}</p>{day?.entry?.note&&<p className="line-clamp-2 break-words text-sm">{day.entry.note}</p>}{kind==='night'&&day?.sleep?.durationSeconds!=null&&<p className="subtle">Søvn {Math.floor(day.sleep.durationSeconds/3600)} t {Math.floor(day.sleep.durationSeconds%3600/60)} min</p>}{kind==='day'&&!!day?.activities.length&&<p className="subtle">{day.activities.length} {day.activities.length===1?'aktivitet':'aktiviteter'}</p>}</div>;}
-export default function HistoryClient({initialDate,initialKind,initialView,initialFrom,initialTo,initialSource}:{initialDate?:string;initialKind?:string;initialView?:string;initialFrom?:string;initialTo?:string;initialSource?:string}){
- const router=useRouter(); const [registerDate,setRegisterDate]=useState(initialDate);
- const {session}=useSession();const today=localDate(session?.profile?.timeZone);
- const [range,setRange]=useState(initialFrom||initialDate?'custom':'30');const [from,setFrom]=useState(initialFrom??(initialDate&&validHistoryDate(initialDate,today)?initialDate:shiftDate(today,-29)));const [to,setTo]=useState(initialTo??(initialDate&&validHistoryDate(initialDate,today)?initialDate:today));const [source,setSource]=useState(sources.some(([key])=>key===initialSource)?initialSource!:'all');const [view,setView]=useState(initialView==='development'?'development':'diary');const [selection,setSelection]=useState<string[]|null>(null);const [metricSearch,setMetricSearch]=useState('');
- const valid=validHistoryDate(from,today)&&validHistoryDate(to,today)&&from<=to&&(Date.parse(to)-Date.parse(from))/86400000<=366;
- const resource=useResource<{days:DayView[]}>(valid?`history?from=${from}&to=${to}`:null);const days=filterHistorySource(resource.data?.days??[],source);const groups=groupHistoryDates(days);const metricOptions=[...new Map(days.flatMap(day=>day.metrics.map(metric=>[`${metric.code}:${metric.unit}`,{label:metric.label,unit:metric.unit}] as const))).entries()];const selected=(selection??metricOptions.slice(0,2).map(([key])=>key)).filter(key=>metricOptions.some(([available])=>available===key));
- const visibleMetrics=visibleHistoryMetrics(metricOptions,selected,metricSearch);
- function selectRange(value:string){if(!value)return;setRange(value);if(value!=='custom'){setFrom(shiftDate(today,-Number(value)+1));setTo(today);}}
- const context=new URLSearchParams({from,to,source});if(initialKind==='day'||initialKind==='night')context.set('kind',initialKind);
- return <><PageHeading title="Dagbok" description="Dager og netter, samlet etter dato."/><div className="flex flex-wrap items-end gap-3"><Field className="w-auto"><FieldLabel htmlFor="journal-register-date">Registrer eller endre en dato</FieldLabel><Input id="journal-register-date" type="date" max={today} value={registerDate??today} onChange={event=>setRegisterDate(event.target.value)}/></Field><Button disabled={!validHistoryDate(registerDate??today,today)} onClick={()=>router.push(`/history/${registerDate??today}?${new URLSearchParams({from,to,source})}`)}>Registrer / endre</Button></div><Tabs value={view} onValueChange={setView}><TabsList aria-label="Visning av dagbok"><TabsTrigger value="diary">Datoer</TabsTrigger><TabsTrigger value="development">Utvikling</TabsTrigger></TabsList><div className="my-5 flex flex-wrap items-center gap-3"><ToggleGroup type="single" value={range} onValueChange={selectRange} variant="outline" aria-label="Tidsrom">{['7','30','90'].map(r=><ToggleGroupItem key={r} value={r}>{r} dager</ToggleGroupItem>)}<ToggleGroupItem value="custom">Velg datoer</ToggleGroupItem></ToggleGroup><Select value={source} onValueChange={setSource}><SelectTrigger className="w-44" aria-label="Datakilde"><SelectValue/></SelectTrigger><SelectContent><SelectGroup>{sources.map(([key,label])=><SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectGroup></SelectContent></Select></div>{range==='custom'&&<div className="mb-6 grid max-w-xl grid-cols-1 gap-4 sm:grid-cols-2"><Field><FieldLabel htmlFor="from">Fra</FieldLabel><Input id="from" type="date" max={to<today?to:today} value={from} onChange={e=>setFrom(e.target.value)}/></Field><Field><FieldLabel htmlFor="to">Til</FieldLabel><Input id="to" type="date" min={from} max={today} value={to} onChange={e=>setTo(e.target.value)}/></Field></div>}{!valid&&<ErrorState message="Velg gyldige datoer frem til i dag, og et tidsrom på opptil ett år."/>}{resource.loading&&<Loading/>}{resource.error&&<ErrorState message={resource.error} retry={resource.reload}/>}<TabsContent value="diary">{resource.data&&groups.length>0&&!hasHistoryData(days)&&<p role="status" className="subtle mb-4">{source==='all'?'Ingen registrerte opplysninger i dette tidsrommet.':'Ingen registrerte opplysninger fra denne kilden i tidsrommet.'} Du kan fortsatt åpne datoene.</p>}{resource.data&&(groups.length?<div className="divide-y divide-border">{groups.map(group=><article key={group.date} className="py-6 first:pt-1"><div className="mb-4 flex flex-wrap items-baseline justify-between gap-2"><h2 className="text-lg font-semibold"><Link className="rounded-sm hover:underline focus-visible:outline-2 focus-visible:outline-ring" href={`/history/${group.date}?${context}`}>{formatDate(group.date)}</Link></h2><Button variant="ghost" size="sm" asChild><Link href={`/history/${group.date}?${context}`}>Åpne dagen<ArrowUpRight aria-hidden="true"/></Link></Button></div><div className="grid gap-5 sm:grid-cols-2"><DiarySummary day={group.night} kind="night"/><DiarySummary day={group.day} kind="day"/></div></article>)}</div>:<EmptyState title="Ingen dager å vise">Velg et annet tidsrom eller registrer en tidligere dag.</EmptyState>)}</TabsContent><TabsContent value="development">{resource.data&&(metricOptions.length?<div className="stack"><fieldset className="mb-5 space-y-3"><legend className="mb-3 font-medium">Velg målinger</legend><Field className="max-w-sm"><FieldLabel htmlFor="metric-search">Søk etter måling</FieldLabel><Input id="metric-search" type="search" value={metricSearch} onChange={event=>setMetricSearch(event.target.value)} /></Field>{metricSearch.trim()&&visibleHistoryMetrics(metricOptions,[],metricSearch).length===0&&<p className="subtle" role="status">Ingen målinger samsvarer med søket.</p>}<div className="flex flex-wrap gap-x-5 gap-y-3">{visibleMetrics.map(([key,metric])=><label key={key} className="flex items-center gap-2 text-sm"><Checkbox checked={selected.includes(key)} onCheckedChange={checked=>setSelection(checked?[...selected,key]:selected.filter(value=>value!==key))}/>{metric.label}{metric.unit?` (${metric.unit})`:''}</label>)}</div></fieldset>{selected.length?<HistoryCharts days={filterHistoryMetrics(days,selected)}/>:<p className="subtle">Velg en måling for å se utviklingen.</p>}</div>:<EmptyState title="Ingen målinger i dette tidsrommet">Velg en annen kilde eller et annet tidsrom.</EmptyState>)}</TabsContent></Tabs></>;
+
+import dynamic from "next/dynamic";
+import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
+import { CalendarDays, ChartNoAxesCombined, SlidersHorizontal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { EmptyState, ErrorState, Loading, PageHeading } from "@/components/common";
+import { DiaryDateCard } from "@/components/diary-date-card";
+import { SectionDisclosure } from "@/components/section-disclosure";
+import { useSession } from "@/components/providers";
+import { formatDate, localDate, shiftDate, useResource } from "@/hooks/use-resource";
+import { historyDefaultMetrics, historyMetricOptions, historyMetricPresets, historyTrendDates, historyTrendPanels } from "@/lib/history-chart";
+import type { DayView } from "@/contracts";
+import { filterHistorySource, groupHistoryDates, hasHistoryData, validHistoryDate, visibleHistoryMetrics } from "./history-model";
+import styles from "./history-client.module.css";
+
+const sources = [
+  ["all", "Alle kilder"], ["manual", "Egenregistrert"], ["garmin", "Garmin"], ["sheet", "Søvnhistorikk"],
+  ["prototype", "Importert"], ["demo", "Syntetisk demo"], ["met", "MET"], ["frost", "Frost"],
+];
+const periods = [
+  ["7", "7 dager"], ["30", "30 dager"], ["90", "90 dager"], ["365", "12 måneder"], ["custom", "Velg datoer"],
+];
+const HistoryCharts = dynamic(() => import("./history-charts").then(module => module.HistoryCharts), { loading: () => <Loading/> });
+type Preset = (typeof historyMetricPresets)[number]["key"];
+
+interface HistoryClientProps {
+  initialDate?: string;
+  initialKind?: string;
+  initialView?: string;
+  initialFrom?: string;
+  initialTo?: string;
+  initialSource?: string;
+}
+
+export default function HistoryClient({ initialDate, initialKind, initialView, initialFrom, initialTo, initialSource }: HistoryClientProps) {
+  const router = useRouter();
+  const { session } = useSession();
+  const today = localDate(session?.profile?.timeZone);
+  const legacyDate = initialDate && validHistoryDate(initialDate, today) ? initialDate : undefined;
+  const initialDiary = initialView === "diary" || (initialView !== "development" && (legacyDate || initialKind));
+  const [registerDate, setRegisterDate] = useState(legacyDate);
+  const [range, setRange] = useState(initialFrom || initialTo || legacyDate ? "custom" : "30");
+  const [customFrom, setCustomFrom] = useState(initialFrom ?? legacyDate ?? shiftDate(today, -29));
+  const [customTo, setCustomTo] = useState(initialTo ?? legacyDate ?? today);
+  const [source, setSource] = useState(sources.some(([key]) => key === initialSource) ? initialSource! : "all");
+  const [view, setView] = useState(initialDiary ? "diary" : "development");
+  const [preset, setPreset] = useState<Preset>("sleep");
+  const [selection, setSelection] = useState<string[] | null>(null);
+  const [metricSearch, setMetricSearch] = useState("");
+
+  const from = range === "custom" ? customFrom : shiftDate(today, 1 - Number(range));
+  const to = range === "custom" ? customTo : today;
+  const valid = validHistoryDate(from, today) && validHistoryDate(to, today) && from <= to && (Date.parse(to) - Date.parse(from)) / 86400000 <= 366;
+  const query = new URLSearchParams({ from, to });
+  if (view === "development") {
+    query.set("view", "trends");
+    if (source !== "all") query.set("source", source);
+  }
+  const resource = useResource<{ days: DayView[] }>(valid ? `history?${query}` : null);
+  const days = useMemo(() => filterHistorySource(resource.data?.days ?? [], source), [resource.data, source]);
+  const groups = useMemo(() => view === "diary" ? groupHistoryDates(days) : [], [days, view]);
+  const metricOptions = useMemo(() => view === "development" ? historyMetricOptions(days) : [], [days, view]);
+  const presetCodes = historyMetricPresets.find(candidate => candidate.key === preset)!.codes;
+  const presetApplies = metricOptions.some(([, metric]) => (presetCodes as readonly string[]).includes(metric.code));
+  const selected = useMemo(
+    () => (selection ?? historyDefaultMetrics(metricOptions, presetCodes)).filter(key => metricOptions.some(([available]) => key === available)),
+    [metricOptions, presetCodes, selection],
+  );
+  const panels = useMemo(() => historyTrendPanels(days, metricOptions, selected), [days, metricOptions, selected]);
+  const visibleMetrics = visibleHistoryMetrics(metricOptions, selected, metricSearch);
+  const context = new URLSearchParams({ from, to, source, view: "diary" });
+  if (initialKind === "day" || initialKind === "night") context.set("kind", initialKind);
+  const rangeLabel = valid ? `${formatDate(from, false)} – ${formatDate(to, false)}` : "Velg gyldige datoer";
+
+  function selectRange(value: string) {
+    if (!value) return;
+    if (value === "custom" && range !== "custom") {
+      setCustomFrom(from);
+      setCustomTo(to);
+    }
+    setRange(value);
+  }
+
+  return <>
+    <PageHeading title="Dagbok" description="Følg målingene dine over tid, eller gå til en bestemt dag."/>
+    <Tabs value={view} onValueChange={setView}>
+      <TabsList aria-label="Visning av dagbok">
+        <TabsTrigger value="development"><ChartNoAxesCombined aria-hidden="true"/>Utvikling</TabsTrigger>
+        <TabsTrigger value="diary"><CalendarDays aria-hidden="true"/>Datoer</TabsTrigger>
+      </TabsList>
+      <section className={styles.filters} aria-labelledby="history-controls-title">
+        <div className={styles.filterTitle}>
+          <h2 id="history-controls-title">Tidsrom og datakilde</h2>
+          <p className="subtle">{rangeLabel}</p>
+        </div>
+        <div className={styles.rangeControls}>
+          <ToggleGroup type="single" value={range} onValueChange={selectRange} variant="outline" aria-label="Tidsrom" className={styles.periods}>
+            {periods.map(([key, label]) => <ToggleGroupItem key={key} value={key}>{label}</ToggleGroupItem>)}
+          </ToggleGroup>
+          <Field className={styles.sourceField}>
+            <FieldLabel htmlFor="history-source" className="sr-only">Datakilde</FieldLabel>
+            <Select value={source} onValueChange={setSource}>
+              <SelectTrigger id="history-source"><SelectValue/></SelectTrigger>
+              <SelectContent><SelectGroup>{sources.map(([key, label]) => <SelectItem key={key} value={key}>{label}</SelectItem>)}</SelectGroup></SelectContent>
+            </Select>
+          </Field>
+        </div>
+        {range === "custom" && <FieldGroup className={styles.customDates}>
+          <Field><FieldLabel htmlFor="from">Fra</FieldLabel><Input id="from" type="date" max={to < today ? to : today} value={from} onChange={event => setCustomFrom(event.target.value)}/></Field>
+          <Field><FieldLabel htmlFor="to">Til</FieldLabel><Input id="to" type="date" min={from} max={today} value={to} onChange={event => setCustomTo(event.target.value)}/></Field>
+        </FieldGroup>}
+      </section>
+      {!valid && <ErrorState message="Velg gyldige datoer frem til i dag, og et tidsrom på opptil ett år."/>}
+      {resource.error && <ErrorState message={resource.error} retry={resource.reload}/>}
+      <TabsContent value="development">
+        {resource.loading && <Loading/>}
+        {resource.data && (metricOptions.length > 0 ? <section aria-labelledby="history-trends-title" className={styles.trends}>
+          <h2 id="history-trends-title">Måletrender</h2>
+          <ToggleGroup type="single" variant="outline" value={selection === null && presetApplies ? preset : ""}
+            aria-label="Målepakker" className={styles.presets} onValueChange={value => {
+              if (value) { setPreset(value as Preset); setSelection(null); }
+            }}>
+            {historyMetricPresets.map(group => <ToggleGroupItem key={group.key} value={group.key}
+              disabled={!metricOptions.some(([, metric]) => (group.codes as readonly string[]).includes(metric.code))}>
+              {group.label}
+            </ToggleGroupItem>)}
+          </ToggleGroup>
+          <SectionDisclosure title="Velg målinger" summary={`${selected.length} valgt`} icon={<SlidersHorizontal/>} className={styles.metricPicker}>
+            <Field className="max-w-sm">
+              <FieldLabel htmlFor="metric-search">Søk etter måling</FieldLabel>
+              <Input id="metric-search" type="search" value={metricSearch} onChange={event => setMetricSearch(event.target.value)}/>
+            </Field>
+            {metricSearch.trim() && visibleHistoryMetrics(metricOptions, [], metricSearch).length === 0 && <p className="subtle" role="status">Ingen målinger samsvarer med søket.</p>}
+            <div className={styles.metricOptions}>
+              {visibleMetrics.map(([key, metric]) => <label key={key}>
+                <Checkbox checked={selected.includes(key)} onCheckedChange={checked => setSelection(checked ? [...selected, key] : selected.filter(value => value !== key))}/>
+                {metric.label}{metric.unit ? ` (${metric.unit})` : ""}
+              </label>)}
+            </div>
+          </SectionDisclosure>
+          {panels.length > 0 ? <HistoryCharts dates={historyTrendDates(from, to)} panels={panels}/> : <p className="subtle">Velg en måling for å se utviklingen.</p>}
+        </section> : <EmptyState title="Ingen målinger i dette tidsrommet">Velg en annen kilde eller et annet tidsrom.</EmptyState>)}
+      </TabsContent>
+      <TabsContent value="diary">
+        <div className={styles.findDate}>
+          <Field className="w-auto"><FieldLabel htmlFor="journal-register-date">Finn en dag</FieldLabel>
+            <Input id="journal-register-date" type="date" max={today} value={registerDate ?? today} onChange={event => setRegisterDate(event.target.value)}/>
+          </Field>
+          <Button disabled={!validHistoryDate(registerDate ?? today, today)} onClick={() => router.push(`/history/${registerDate ?? today}?${context}`)}>Åpne dato</Button>
+        </div>
+        {resource.loading && <Loading/>}
+        {resource.data && groups.length > 0 && !hasHistoryData(days) && <p role="status" className="subtle">
+          {source === "all" ? "Ingen registrerte opplysninger i dette tidsrommet." : "Ingen registrerte opplysninger fra denne kilden i tidsrommet."} Du kan fortsatt åpne datoene.
+        </p>}
+        {resource.data && (groups.length > 0 ? <div className="grid min-w-0 gap-4">
+          {groups.map(group => <DiaryDateCard key={group.date} date={group.date} day={group.day} night={group.night} href={`/history/${group.date}?${context}`}/>)}
+        </div> : <EmptyState title="Ingen dager å vise">Velg et annet tidsrom eller registrer en tidligere dag.</EmptyState>)}
+      </TabsContent>
+    </Tabs>
+  </>;
 }

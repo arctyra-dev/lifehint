@@ -99,3 +99,9 @@ The own OpenAI key is securely configured locally. Live Norwegian technical-text
 - [x] Review existing Norwegian copy across registration, overview, history, insights and settings. Use plain language, specific actions and honest empty/error states.
 - [x] Resolve verified usability defects encountered in these flows without changing the product architecture.
 - [x] Verify relevant interactions, desktop/mobile themes, full local checks and an independent review before the joint product walkthrough.
+
+## Innsikt research, 2026-12-06
+
+- [x] Reviewed the current Insights UI, analytical rules, versioning and refresh scope against primary research. Recommendations and verification criteria are in [the research report](../../innsikt-research-2026-12-06.md).
+- [x] Audited private coverage locally and implemented the first supported evening/night/day cards. See the [implementation ledger](2026-12-06-lifehint-evening-insights.md).
+- [ ] Evaluate rules chronologically before enabling multi-day change cards.
