@@ -89,7 +89,9 @@ function names(page: Page) {
   });
 }
 
-function execute(page: Page, name: AgentToolName, input: unknown) {
+async function execute(page: Page, name: AgentToolName, input: unknown) {
+  await page.bringToFront();
+  await expect.poll(() => names(page)).toContain(name);
   return page.evaluate(async ({ name, input }) => {
     const context = (document as Document & { modelContext: TestModelContext }).modelContext;
     const tool = (await context.getTools()).find(tool => tool.name === name);
