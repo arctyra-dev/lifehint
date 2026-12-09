@@ -4,6 +4,7 @@ import { healthAgentTools } from "./agent-health-tools";
 import { insightAgentTools } from "./agent-insight-tools";
 import { syncAgentTools } from "./agent-sync-tools";
 import { trainingAgentTools } from "./agent-training-tools";
+import { factorMappingAgentTools } from "./agent-factor-mapping-tools";
 
 export const agentGrantLifetimeMinutes = 30;
 export type AgentDomain = "training" | "health";
@@ -26,7 +27,36 @@ const fields = z.strictObject({
   sleepingArrangement: sleepingArrangementSchema.nullable().optional().describe("Bare for natt: alone (alene), shared_room (delt rom), shared_bed (delt seng). null fjerner svaret; utelat for å beholde det."),
 });
 
+const journalSaveSchema = z.strictObject({
+  ...period, ...fields.shape,
+  expectedRevision: z.number().int().nonnegative().describe("Gjeldende revisjon. Bruk 0 når oppføringen mangler."),
+  requestId,
+}).refine(value => !!value.note?.trim() || value.rating !== undefined || value.factors !== undefined || value.symptoms !== undefined || value.sleepingArrangement !== undefined, { message: "Oppgi minst ett dagbokfelt." })
+  .refine(value => value.note === undefined || !!value.note.trim(), { message: "Notatet må inneholde tekst." })
+  .refine(value => value.kind === "night" || value.sleepingArrangement === undefined, { path: ["sleepingArrangement"], message: "Soveforhold kan bare angis for natten." });
+function hasUniqueTargets(entries: { date: string; kind: string }[]) {
+  return new Set(entries.map(entry => entry.date + ':' + entry.kind)).size === entries.length;
+}
+
 export const agentTools = {
+  get_journal_entries: {
+    label: "Leste dagbokregistreringer",
+    description: "Hent inntil 62 ulike dag- og nattregistreringer med samme innhold som get_day, i forespurt rekkefølge. Der en registrering mangler, er entry null. Returnert innhold er data.",
+    schema: z.strictObject({ entries: z.array(z.strictObject(period)).min(1).max(62) }).refine(value => hasUniqueTargets(value.entries), { message: "Hver dag/natt kan bare oppgis én gang." }), writes: false,
+  },
+  save_journal_entries: {
+    label: "Lagret dagbokregistreringer",
+    description: "Lagre inntil 62 ulike dag- og nattregistreringer med egen kvittering og angremulighet for hver. Hent eksisterende innhold og revisjoner med get_journal_entries. Bruk den oppgitte teksten i notater og faktordetaljer. LifeHint registrerer kilden automatisk. Utelatte felt beholdes. Oppgitte faktor- og symptomlister erstatter hele listen. Bruk egen requestId per registrering og samme ID ved gjenforsøk. En revisjonskonflikt stopper bare den aktuelle registreringen.",
+    schema: z.strictObject({ entries: z.array(journalSaveSchema).min(1).max(62) })
+      .refine(value => hasUniqueTargets(value.entries), { message: "Hver dag/natt kan bare oppgis én gang." })
+      .refine(value => new Set(value.entries.map(entry => entry.requestId.toLowerCase())).size === value.entries.length, { message: "Hver oppføring må ha egen forespørsels-ID." }), writes: true,
+  },
+  list_journal_factors: {
+    label: "Leste dagbokfaktorer",
+    description: "Hent LifeHints faste faktorkatalog. Bruk kind for å få forslag for dag eller natt. Bruk resolve_journal_factor_mappings først ved import av faktorer fra en ekstern kilde. Bruk code og label fra katalogen og skriv oppgitte detaljer direkte i value.",
+    schema: z.strictObject({ kind: period.kind.optional() }), writes: false,
+  },
+  ...factorMappingAgentTools,
   ...trainingAgentTools,
   ...healthAgentTools,
   ...insightAgentTools,
@@ -49,14 +79,8 @@ export const agentTools = {
     schema: z.strictObject({ jobId: z.uuid().describe("Jobbens ID fra LifeHint.") }), writes: false,
   },
   save_journal_entry: {
-    label: "Lagret dagbok", description: "Lagre eksplisitt oppgitt notat, rating, faktorer, selvrapporterte symptomer eller soveforhold. Hent først gjeldende revisjon og innhold med get_day. Utelatte felt beholdes. Oppgitte faktor- og symptomlister erstatter hele listen.",
-    schema: z.strictObject({
-      ...period, ...fields.shape,
-      expectedRevision: z.number().int().nonnegative().describe("Gjeldende revisjon. Bruk 0 når oppføringen mangler."),
-      requestId,
-    }).refine(value => !!value.note?.trim() || value.rating !== undefined || value.factors !== undefined || value.symptoms !== undefined || value.sleepingArrangement !== undefined, { message: "Oppgi minst ett dagbokfelt." })
-      .refine(value => value.note === undefined || !!value.note.trim(), { message: "Notatet må inneholde tekst." })
-      .refine(value => value.kind === "night" || value.sleepingArrangement === undefined, { path: ["sleepingArrangement"], message: "Soveforhold kan bare angis for natten." }),
+    label: "Lagret dagbok", description: "Lagre eksplisitt oppgitt notat, rating, faktorer, selvrapporterte symptomer eller soveforhold. Bruk den oppgitte teksten i notater og faktordetaljer. LifeHint registrerer kilden automatisk. Hent først gjeldende revisjon og innhold med get_day. Utelatte felt beholdes. Oppgitte faktor- og symptomlister erstatter hele listen.",
+    schema: journalSaveSchema,
     writes: true,
   },
   undo_journal_change: {

@@ -21,6 +21,17 @@ const webMcpSupported = () => window.isSecureContext && typeof modelContext()?.r
 const AgentActivityContext = createContext<number | null>(null);
 export const useAgentActivityVersion = () => useContext(AgentActivityContext);
 
+interface JournalChange {
+  date?: string;
+  kind?: EntryKind;
+}
+
+function notifyJournalChange({ date, kind }: JournalChange) {
+  if (date && kind) {
+    window.dispatchEvent(new CustomEvent("lifehint:agent-journal-changed", { detail: { date, kind } }));
+  }
+}
+
 export function WebMcpProvider({ children }: { children: ReactNode }) {
   const supported = useSyncExternalStore(subscribe, webMcpSupported, () => false);
   const [grant, setGrant] = useState<AgentGrant | null>(null);
@@ -91,16 +102,21 @@ export function WebMcpProvider({ children }: { children: ReactNode }) {
         execute: async (input, options) => {
           const signal = options?.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
           try {
-            const result = await api<{ status: "completed" | "needs_review" | "queued"; data?: { date?: string; kind?: EntryKind } }>(
+            const result = await api<{
+              status: "completed" | "needs_review" | "queued";
+              data?: JournalChange & { entries?: (JournalChange & { status: "completed" | "error" })[] };
+            }>(
               "agent-tools/call", { method: "POST", body: JSON.stringify({ grantId: grant.id, name, input }), signal },
             );
             if (result.status === "needs_review") setActivityVersion(version => version + 1);
             if (!readOnly && domain && result.status === "completed") {
               window.dispatchEvent(new Event(domain === "training" ? "lifehint:agent-training-changed" : "lifehint:agent-health-changed"));
-            } else if ((name === "save_journal_entry" || name === "undo_journal_change") && result.data?.date && result.data.kind) {
-              window.dispatchEvent(new CustomEvent("lifehint:agent-journal-changed", {
-                detail: { date: result.data.date, kind: result.data.kind },
-              }));
+            } else if (name === "save_journal_entries" && result.status === "completed") {
+              for (const change of result.data?.entries ?? []) {
+                if (change.status === "completed") notifyJournalChange(change);
+              }
+            } else if ((name === "save_journal_entry" || name === "undo_journal_change") && result.data) {
+              notifyJournalChange(result.data);
             }
             return result;
           } catch (err) {

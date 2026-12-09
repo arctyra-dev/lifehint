@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import postgres from "postgres";
 import { assertTestDatabase } from "../scripts/local";
 import { agentTools, type AgentGrant, type AgentToolName } from "../src/contracts/agent-tools";
+import { DEFAULT_FACTORS } from "../src/contracts";
 
 const enabled = process.env.LIFEHINT_WEBMCP_PILOT === "1";
 const origin = process.env.LIFEHINT_WEBMCP_TEST_ORIGIN ?? "http://localhost:3018";
@@ -97,6 +98,153 @@ function execute(page: Page, name: AgentToolName, input: unknown) {
     return typeof result === "string" ? JSON.parse(result) as unknown : result;
   }, { name, input });
 }
+
+test("loads journal targets and factors in batches and saves each revision independently", async ({ page, browser }) => {
+  const day = { date: "2025-01-20", kind: "day" };
+  const night = { ...day, kind: "night" };
+  const otherDay = { ...day, date: "2025-01-21" };
+  const existingNote = "Syntetisk dagnotat beholdes";
+  const nightNote = "Syntetisk nattnotat";
+  const factor = { code: "nap", label: "Dagshvile", value: "Syntetisk faktordetalj" };
+  await login(page, 0);
+  await page.goto(`/history/${day.date}`);
+  await expect.poll(() => names(page)).toEqual(toolNames);
+
+  expect(await execute(page, "list_journal_factors", { kind: "day" })).toMatchObject({
+    status: "completed", data: { factors: DEFAULT_FACTORS.filter(item => item.periods.includes("day")) },
+  });
+  expect(await execute(page, "list_journal_factors", {})).toMatchObject({
+    status: "completed", data: { factors: DEFAULT_FACTORS },
+  });
+  expect(await execute(page, "save_journal_entry", {
+    ...day, note: existingNote, expectedRevision: 0, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed", data: { revision: 1 } });
+  const month = Array.from({ length: 31 }, (_, index) => `2025-01-${String(index + 1).padStart(2, "0")}`)
+    .flatMap(date => [{ date, kind: "night" }, { date, kind: "day" }]);
+  const read = await execute(page, "get_journal_entries", { entries: month }) as {
+    data: { entries: { date: string; kind: string; entry: unknown }[] };
+  };
+  expect(read.data.entries.map(({ date, kind }) => ({ date, kind }))).toEqual(month);
+  expect(read.data.entries[38]).toMatchObject({ ...night, entry: null });
+  expect(read.data.entries[39]).toMatchObject({ ...day, entry: { note: existingNote, revision: 1 } });
+
+  const batch = { entries: [
+    { ...night, expectedRevision: 0, note: nightNote, requestId: crypto.randomUUID() },
+    { ...day, expectedRevision: 0, note: "Syntetisk versjonskonflikt", requestId: crypto.randomUUID() },
+    { ...otherDay, expectedRevision: 0, factors: [factor], requestId: crypto.randomUUID() },
+  ] };
+  const saved = await execute(page, "save_journal_entries", batch) as {
+    data: { entries: [{ entryId: string; revision: number }, unknown, unknown] };
+  };
+  expect(saved).toMatchObject({ status: "completed", data: { entries: [
+    { ...night, status: "completed", revision: 1, entryId: expect.any(String) },
+    { ...day, status: "error", error: { code: "REVISION_CONFLICT" } },
+    { ...otherDay, status: "completed", revision: 1 },
+  ] } });
+  await expect(page.locator("#night").getByLabel("Kort notat", { exact: true })).toHaveValue(nightNote);
+  expect(await execute(page, "save_journal_entries", batch)).toEqual(saved);
+  expect(await execute(page, "get_journal_entries", { entries: [night, day, otherDay] })).toMatchObject({
+    status: "completed", data: { entries: [
+      { ...night, entry: { note: nightNote, source: "Registrert via WebMCP" } },
+      { ...day, entry: { note: existingNote, revision: 1 } },
+      { ...otherDay, entry: { factors: [factor], revision: 1 } },
+    ] },
+  });
+
+  const other = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+  try {
+    const otherPage = await other.newPage();
+    await login(otherPage, 1);
+    await otherPage.goto("/today");
+    await expect.poll(() => names(otherPage)).toEqual(toolNames);
+    expect(await execute(otherPage, "get_journal_entries", { entries: [night, day, otherDay] })).toMatchObject({
+      data: { entries: [night, day, otherDay].map(target => ({ ...target, entry: null })) },
+    });
+  } finally {
+    await other.close();
+  }
+  const { entryId, revision } = saved.data.entries[0];
+  expect(await execute(page, "undo_journal_change", { entryId, revision, requestId: crypto.randomUUID() }))
+    .toMatchObject({ status: "completed", data: { revision: 2 } });
+  await expect(page.locator("#night").getByLabel("Kort notat", { exact: true })).toHaveValue("");
+});
+
+test("remembers approved factor mappings with account, period and revision isolation", async ({ page, browser }) => {
+  const sourceLabel = `Syntetisk ekstern faktor ${crypto.randomUUID()}`;
+  const normalizedLabel = sourceLabel.toLocaleUpperCase("nb-NO").replaceAll(" ", "   ");
+  const missingLabel = `Syntetisk ukjent faktor ${crypto.randomUUID()}`;
+  const factor = DEFAULT_FACTORS.find(item => item.code === "nap")!;
+  const detail = "Syntetisk fast detalj";
+  const target = { date: "2025-02-10", kind: "day" };
+  await login(page, 0);
+  await page.goto(`/history/${target.date}`);
+  await expect.poll(() => names(page)).toEqual(toolNames);
+  const input = {
+    kind: "day", sourceLabel, factorCode: factor.code, detail, expectedRevision: 0, requestId: crypto.randomUUID(),
+  };
+  for (const approval of [{}, { approved: false }]) {
+    expect(await execute(page, "remember_journal_factor_mapping", { ...input, ...approval }))
+      .toMatchObject({ error: { code: "INVALID_INPUT" } });
+  }
+  expect(await execute(page, "resolve_journal_factor_mappings", { kind: "day", sourceLabels: [sourceLabel, missingLabel] }))
+    .toEqual({ status: "completed", data: { mappings: [sourceLabel, missingLabel].map(sourceLabel => ({ sourceLabel, factor: null, revision: 0 })) } });
+  const approved = { ...input, approved: true };
+  const saved = await execute(page, "remember_journal_factor_mapping", approved);
+  expect(saved).toMatchObject({ status: "completed", data: { sourceLabel, factor: { code: factor.code, label: factor.label, value: detail }, revision: 1 } });
+  expect(await execute(page, "remember_journal_factor_mapping", approved)).toEqual(saved);
+  expect(await execute(page, "remember_journal_factor_mapping", { ...approved, detail: "Syntetisk annen detalj" }))
+    .toMatchObject({ error: { code: "REQUEST_ID_REUSED" } });
+  expect(await execute(page, "remember_journal_factor_mapping", { ...approved, requestId: crypto.randomUUID() }))
+    .toMatchObject({ error: { code: "REVISION_CONFLICT" } });
+  const resolved = await execute(page, "resolve_journal_factor_mappings", { kind: "day", sourceLabels: [normalizedLabel, missingLabel, sourceLabel] }) as {
+    data: { mappings: { factor: { code: string; label: string; value: string } }[] };
+  };
+  expect(resolved).toMatchObject({ status: "completed", data: { mappings: [
+    { sourceLabel: normalizedLabel, factor: { code: factor.code, label: factor.label, value: detail }, revision: 1 },
+    { sourceLabel: missingLabel, factor: null, revision: 0 },
+    { sourceLabel, factor: { code: factor.code, label: factor.label, value: detail }, revision: 1 },
+  ] } });
+  expect(await execute(page, "save_journal_entry", {
+    ...target, factors: [resolved.data.mappings[0].factor], expectedRevision: 0, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed", data: { revision: 1 } });
+  expect(await execute(page, "get_day", target)).toMatchObject({ data: { entry: { factors: [resolved.data.mappings[0].factor] } } });
+  expect(await execute(page, "resolve_journal_factor_mappings", { kind: "night", sourceLabels: [sourceLabel] }))
+    .toMatchObject({ data: { mappings: [{ sourceLabel, factor: null, revision: 0 }] } });
+  expect(await execute(page, "remember_journal_factor_mapping", {
+    ...approved, kind: "night", detail: null, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed", data: { factor: { code: factor.code, label: factor.label, value: true }, revision: 1 } });
+  expect(await execute(page, "remember_journal_factor_mapping", {
+    ...approved, sourceLabel: normalizedLabel, detail: null, expectedRevision: 1, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed", data: { revision: 2, factor: { value: true } } });
+
+  const custom = { code: `custom_${crypto.randomUUID()}`, label: "Syntetisk privat faktor", value: true };
+  expect(await execute(page, "save_journal_entry", {
+    date: "2025-02-11", kind: "day", factors: [custom], expectedRevision: 0, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed" });
+  expect(await execute(page, "remember_journal_factor_mapping", {
+    ...approved, sourceLabel: missingLabel, factorCode: custom.code, requestId: crypto.randomUUID(),
+  })).toMatchObject({ status: "completed", data: { factor: { code: custom.code, label: custom.label, value: detail } } });
+  const other = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true });
+  try {
+    const otherPage = await other.newPage();
+    await login(otherPage, 1);
+    await otherPage.goto("/today");
+    await expect.poll(() => names(otherPage)).toEqual(toolNames);
+    for (const kind of ["day", "night"]) {
+      expect(await execute(otherPage, "resolve_journal_factor_mappings", { kind, sourceLabels: [sourceLabel, missingLabel] }))
+        .toMatchObject({ data: { mappings: [sourceLabel, missingLabel].map(sourceLabel => ({ sourceLabel, factor: null, revision: 0 })) } });
+    }
+    expect(await execute(otherPage, "remember_journal_factor_mapping", {
+      ...approved, factorCode: custom.code, requestId: crypto.randomUUID(),
+    })).toMatchObject({ error: { code: "UNKNOWN_FACTOR" } });
+    expect(await execute(otherPage, "remember_journal_factor_mapping", { ...approved, requestId: crypto.randomUUID() }))
+      .toMatchObject({ status: "completed", data: { revision: 1 } });
+  } finally {
+    await other.close();
+  }
+  expect(await execute(page, "resolve_journal_factor_mappings", { kind: "day", sourceLabels: [sourceLabel] }))
+    .toMatchObject({ data: { mappings: [{ revision: 2, factor: { value: true } }] } });
+});
 
 test.describe("native WebMCP", () => {
   test("discovers tools, reads measurements, writes and undoes a synthetic journal entry", async ({ page, browser }) => {

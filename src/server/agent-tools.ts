@@ -4,7 +4,8 @@ import { agentGrantLifetimeMinutes, agentTools, type AgentActivity, type AgentCa
 import { trainingAgentTools } from "@/contracts/agent-training-tools";
 import { healthAgentTools } from "@/contracts/agent-health-tools";
 import { insightAgentTools } from "@/contracts/agent-insight-tools";
-import type { DailyEntry, SourceRef } from "@/contracts";
+import { DEFAULT_FACTORS, type DailyEntry, type SourceRef } from "@/contracts";
+import { factorSuggestions } from "@/domain/factors";
 import { reconciliationDataHash } from "@/lib/reconciliation-hash";
 import { webMcpAvailable, type AuthenticatedSession } from "./auth";
 import { getDb, withUser, type Transaction } from "./db";
@@ -16,6 +17,7 @@ import { readHealthAgentTool, writeHealthAgentTool } from "./agent-health-tools"
 import { registerHealthProposal } from "./agent-health-review";
 import { readInsightAgentTool } from "./agent-insight-tools";
 import { agentJobView, readSyncAgentTool, writeSyncAgentTool } from "./agent-sync-tools";
+import { rememberJournalFactorMapping, resolveJournalFactorMappings } from "./agent-factor-mapping-tools";
 
 export interface BrowserActor { userId: string; sessionId: string; timeZone: string }
 const agentSource: SourceRef = { provider: "manual", label: "Registrert via WebMCP" };
@@ -133,6 +135,20 @@ async function writeJournal(actor: BrowserActor, call: AgentCall, signal: AbortS
   });
 }
 
+interface JournalReadRow {
+  id: string; revision: number; note: string; energy: number | null; quality: number | null;
+  factors: DailyEntry["factors"]; symptoms: DailyEntry["symptoms"];
+  sleeping_arrangement: DailyEntry["sleepingArrangement"]; local_time_zone: string; source: SourceRef; updated_at: Date;
+}
+
+function journalReadView(date: string, kind: "day" | "night", row: JournalReadRow | undefined) {
+  return { date, kind, entry: row ? {
+    entryId: row.id, revision: row.revision, note: row.note, rating: kind === "day" ? row.energy : row.quality,
+    factors: row.factors, symptoms: row.symptoms, sleepingArrangement: kind === "night" ? row.sleeping_arrangement ?? null : null,
+    timeZone: row.local_time_zone, source: row.source.label ?? row.source.provider, updatedAt: row.updated_at.toISOString(),
+  } : null };
+}
+
 async function readAgentTool(actor: BrowserActor, call: AgentCall, signal: AbortSignal) {
   if (Object.hasOwn(trainingAgentTools, call.name)) {
     return readTrainingAgentTool(actor.userId, call.name as keyof typeof trainingAgentTools, call.input);
@@ -144,17 +160,34 @@ async function readAgentTool(actor: BrowserActor, call: AgentCall, signal: Abort
     return readInsightAgentTool(actor.userId, actor.timeZone, call.name as keyof typeof insightAgentTools, call.input);
   }
   switch (call.name) {
+    case "list_journal_factors": {
+      const { kind } = agentTools.list_journal_factors.schema.parse(call.input);
+      return { factors: kind ? factorSuggestions(kind) : DEFAULT_FACTORS };
+    }
+    case "resolve_journal_factor_mappings":
+      return resolveJournalFactorMappings(actor.userId, call.input);
+    case "get_journal_entries": {
+      const { entries } = agentTools.get_journal_entries.schema.parse(call.input);
+      for (const { date } of entries) assertCalendarDate(date);
+      const rows = await getDb()<(JournalReadRow & { date: string; kind: "day" | "night" })[]>`select e.id,e.date::text,e.kind,e.revision,e.note,e.energy,e.quality,e.factors,e.symptoms,e.sleeping_arrangement,e.local_time_zone,e.source,e.updated_at
+        from public.daily_entries e
+        join jsonb_to_recordset(${getDb().json(entries)}::jsonb) as requested(date date,kind text)
+          on e.date=requested.date and e.kind=requested.kind
+        where e.user_id=${actor.userId}`;
+      const byTarget = new Map(rows.map(row => [row.date + ':' + row.kind, row]));
+      return { entries: entries.map(({ date, kind }) => {
+        const row = byTarget.get(date + ':' + kind);
+        assertLocalDate(date, row?.local_time_zone ?? actor.timeZone);
+        return journalReadView(date, kind, row);
+      }) };
+    }
     case "get_day": {
       const { date, kind } = agentTools.get_day.schema.parse(call.input);
       assertCalendarDate(date);
-      const [row] = await getDb()`select id,revision,note,energy,quality,factors,symptoms,sleeping_arrangement,local_time_zone,source,updated_at from public.daily_entries
+      const [row] = await getDb()<JournalReadRow[]>`select id,revision,note,energy,quality,factors,symptoms,sleeping_arrangement,local_time_zone,source,updated_at from public.daily_entries
         where user_id=${actor.userId} and date=${date} and kind=${kind}`;
       assertLocalDate(date, row?.local_time_zone ?? actor.timeZone);
-      return { date, kind, entry: row ? {
-        entryId: row.id, revision: row.revision, note: row.note, rating: kind === "day" ? row.energy : row.quality,
-        factors: row.factors, symptoms: row.symptoms, sleepingArrangement: kind === "night" ? row.sleeping_arrangement ?? null : null,
-        timeZone: row.local_time_zone, source: row.source.label ?? row.source.provider, updatedAt: row.updated_at.toISOString(),
-      } : null };
+      return journalReadView(date, kind, row);
     }
     case "get_metric_trends": {
       const { from, to, source, code } = agentTools.get_metric_trends.schema.parse(call.input);
@@ -200,6 +233,8 @@ function writeDomain(actor: BrowserActor, call: AgentCall, signal: AbortSignal) 
       result = await registerHealthProposal(tx, actor, call.grantId, call.name, call.input);
     } else if (call.name === "start_sync") {
       result = await writeSyncAgentTool(tx, actor.userId, call.input);
+    } else if (call.name === "remember_journal_factor_mapping") {
+      result = await rememberJournalFactorMapping(tx, actor.userId, call.input);
     } else if (Object.hasOwn(trainingAgentTools, call.name)) {
       result = await writeTrainingAgentTool(tx, actor.userId, call.name as keyof typeof trainingAgentTools, call.input);
     } else {
@@ -214,6 +249,23 @@ function writeDomain(actor: BrowserActor, call: AgentCall, signal: AbortSignal) 
 export async function runAgentTool(actor: BrowserActor, call: AgentCall, signal: AbortSignal) {
   await requireGrant(actor, call);
   signal.throwIfAborted();
+  if (call.name === "save_journal_entries") {
+    // Validate the whole request before the first independently committed write.
+    const input = agentTools.save_journal_entries.schema.parse(call.input);
+    const entries = [];
+    for (const change of input.entries) {
+      signal.throwIfAborted();
+      try {
+        const saved = await writeJournal(actor, { ...call, name: "save_journal_entry", input: change }, signal);
+        entries.push({ status: "completed" as const, ...saved });
+      } catch (error) {
+        signal.throwIfAborted();
+        if (!(error instanceof HttpError) || !["REVISION_CONFLICT", "REQUEST_ID_REUSED", "INVALID_DATE", "FUTURE_DATE", "INVALID_TIME_ZONE", "INVALID_PLACE", "INVALID_PLACE_VERSION", "NOT_FOUND"].includes(error.code)) throw error;
+        entries.push({ status: "error" as const, date: change.date, kind: change.kind, error: { code: error.code, message: error.message } });
+      }
+    }
+    return { status: "completed", data: { entries } };
+  }
   if (call.name === "save_journal_entry" || call.name === "undo_journal_change") {
     return { status: "completed", data: await writeJournal(actor, call, signal) };
   }

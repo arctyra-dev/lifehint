@@ -30,6 +30,10 @@ Appen åpnes på `https://localhost:3008`. Oppstart lager et selvsignert sertifi
 
 For å stoppe appen, avslutt `pnpm start` eller `pnpm dev`. Bruk `pnpm local:stop` hvis du også vil stoppe LifeHints lokale backend med data i behold. Ikke bruk `supabase stop --all`, `db reset` eller delte innloggingskommandoer.
 
+## Privat publisering
+
+Se [oppsett for privat publisering](docs/private-publishing.md) for Vercel, Supabase Auth og Resend.
+
 ## Verifikasjon
 
 ```powershell

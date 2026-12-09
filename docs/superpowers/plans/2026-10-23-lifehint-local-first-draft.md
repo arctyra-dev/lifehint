@@ -105,3 +105,22 @@ The own OpenAI key is securely configured locally. Live Norwegian technical-text
 - [x] Reviewed the current Insights UI, analytical rules, versioning and refresh scope against primary research. Recommendations and verification criteria are in [the research report](../../innsikt-research-2026-12-06.md).
 - [x] Audited private coverage locally and implemented the first supported evening/night/day cards. See the [implementation ledger](2026-12-06-lifehint-evening-insights.md).
 - [ ] Evaluate rules chronologically before enabling multi-day change cards.
+
+## Logoalternativer, 2026-12-09
+
+- [x] Utarbeidet ti redigerbare SVG-forslag med utgangspunkt i pulsmerket og LH-monogrammet. Lokal oversikt og SVG-pakke ligger i `.local/lifehint-logoer/`.
+- [x] Kontrollerte at alle ti SVG-er rendrer i 26, 34 og 96 px. Inspiserte oversikten på lys og mørk sidefeltbakgrunn og kontrollerte innholdet i ZIP-pakken.
+- Lint og typesjekk besto. Vitest rapporterte 424 beståtte og 237 hoppet over. Turbopack-bygget ble avsluttet etter at kompileringen stoppet opp, og Webpack rapporterte `EPERM` ved oppretting av en generert mappe.
+- [x] Laget en ny runde med ti kombinasjoner av symbol og ordmerke etter visuell tilbakemelding. Inspiserte lys og mørk presentasjon, verifiserte fargeskift og vektorkonturer i hver SVG, og kontrollerte at pakken inneholder alle ti. Leveransen ligger i `.local/lifehint-logoer-runde-2/`.
+- [x] Utarbeidet seks varianter av Fold, med originalen som referanse. Inspiserte lys og mørk presentasjon og verifiserte SVG-ene i full størrelse og ved 34 px høyde. Oversikt og verifisert ZIP-pakke ligger i `.local/lifehint-fold-varianter/`.
+- [x] Tok i bruk valgt variant Fold Kobber i sidefelt, mobilhode og innlogging. Oppdaterte favicon, Apple-ikon, PWA-manifest og det statiske ikonlageret.
+- [x] Verifiserte lys og mørk systemvisning på skrivebord, lys visning på mobil og mørk innlogging. Lint, typesjekk, produksjonsbygg og åtte PWA-nettlesertester besto. Vitest rapporterte 425 beståtte og 237 hoppet over.
+- [x] Oppdaterte forhåndsvisningen på port 3008 og bekreftet nytt ordmerke, favicon og Apple-ikon i innloggingen samt begge PNG-ikonene og PWA-manifestet. Bygde også standardbygget for senere lokal oppstart.
+- [x] Opprettet [LifeHints designreferanse](../../../design.md) med dagens designverdier og bruksveiledning for Fold Kobber som aksentpalett. Kontrollerte YAML, farger mot CSS og SVG, beregnede kontrastpar og lokale lenker.
+- [x] Gjennomgikk elleve appvisninger og utvalgte dialoger med syntetiske data på lyst skrivebord og mørk mobil. Kontrollerte kontrast for foreslåtte fargepar og lagde en visuell skisse i `.local/fold-accent-review/`.
+- [x] Gjennomførte den godkjente [Fold Kobber-planen](2026-12-09-lifehint-fold-kobber-ui.md) med gradienter, myke skygger, varme flater og kobbermarkør i Måletrender. Bekreftet oppdatert forhåndsvisning på port 3008.
+
+## Privat publisering, 2026-12-09
+
+- [x] Klargjorde innlogging med e-postkode for to forhåndsopprettede profiler og Resend via Supabase SMTP. [Publiseringsplan og verifikasjon](2026-12-09-lifehint-private-publishing.md).
+- [ ] Verifiser skyinnlogging, dataisolasjon og Edge-køarbeideren på det dedikerte publiseringsoppsettet.

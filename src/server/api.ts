@@ -20,7 +20,8 @@ import {labGroupCreateSchema,labGroupRenameSchema,labGroupOrderSchema} from '../
 import { z,ZodError } from "zod";
 import { entryInputSchema,placeInputSchema,localDateSchema } from "@/contracts";
 import { healthEventInputSchema,healthEventPatchSchema } from "@/domain/health-events";
-import { createAuthClient,getAuthenticatedSession,requireRecentIdentity,requireSession,sessionView,profileView } from "./auth";
+import { allowLocalOwnerBootstrap,createAuthClient,getAuthenticatedSession,requireRecentIdentity,requireSession,sessionView,profileView } from "./auth";
+import { isLocalSupabase } from "@/lib/auth-environment";
 import { getDb } from "./db";
 import { assertLocalDate,assertSameOrigin,HttpError,uuid } from "./validation";
 import { getDay,getHistory,getDayContext,getDashboard,getProfile,getConnections,getInsights,getInsight,getInsightVersions,saveEntry,undoEntry,placeView,eventView } from "./repository";
@@ -67,10 +68,13 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(route==="session"&&method==="GET")return ok(await sessionView(await getAuthenticatedSession({allowMfaPending:true}),url.hostname));
   if(route==="auth/code"&&method==="POST"){
     const {email}=z.object({email:z.string().email().max(254)}).strict().parse(await body(request));
-    const normalized=email.toLowerCase();const owner=process.env.LIFEHINT_OWNER_EMAIL?.trim().toLowerCase();
+    const normalized=email.toLowerCase();const canBootstrap=allowLocalOwnerBootstrap(normalized);
     const [existing]=await db`select p.user_id from public.profiles p join auth.users u on u.id=p.user_id where lower(u.email)=${normalized}`;
-    if(normalized!==owner&&!existing)throw new HttpError(403,"NOT_ALLOWED","Denne e-postadressen har ikke tilgang. Bruk adressen du ble invitert med.");
-    const client=await createAuthClient();const {error}=await client.auth.signInWithOtp({email:normalized,options:{shouldCreateUser:normalized===owner}});
+    if(!canBootstrap&&!existing){
+      if(!isLocalSupabase(process.env.NEXT_PUBLIC_SUPABASE_URL))return ok({sent:true});
+      throw new HttpError(403,"NOT_ALLOWED","Denne e-postadressen har ikke tilgang. Bruk adressen du ble invitert med.");
+    }
+    const client=await createAuthClient();const {error}=await client.auth.signInWithOtp({email:normalized,options:{shouldCreateUser:canBootstrap}});
     if(error)throw new HttpError(429,"OTP_UNAVAILABLE","Kunne ikke sende kode. Vent litt og prøv igjen.");
     return ok({sent:true});
   }

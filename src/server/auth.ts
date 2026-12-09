@@ -2,20 +2,26 @@ import "server-only";
 import { cookies } from "next/headers";
 import { createServerClient } from "@supabase/ssr";
 import type { UserProfile, SessionView } from "@/contracts";
+import { isLocalSupabase, isLoopbackHostname } from "@/lib/auth-environment";
 import { getDb } from "./db";
 import { HttpError } from "./validation";
 
-export async function createAuthClient() {
+export function allowLocalOwnerBootstrap(email: string | undefined) {
+  const owner = process.env.LIFEHINT_OWNER_EMAIL?.trim().toLowerCase();
+  return Boolean(owner && email?.toLowerCase() === owner && isLocalSupabase(process.env.NEXT_PUBLIC_SUPABASE_URL));
+}
+
+export async function createAuthClient({ readOnly = false } = {}) {
   const jar = await cookies();
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ?? process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !key) throw new HttpError(503,"AUTH_UNAVAILABLE","Lokal innlogging er ikke startet.");
-  return createServerClient(url,key,{cookies:{getAll:()=>jar.getAll(),setAll:values=>{ for(const {name,value,options} of values) jar.set(name,value,{...options,httpOnly:true,sameSite:"lax",secure:true}); }}});
+  if (!url || !key) throw new HttpError(503,"AUTH_UNAVAILABLE","Innlogging er ikke tilgjengelig akkurat nå.");
+  return createServerClient(url,key,{cookies:{getAll:()=>jar.getAll(),setAll:values=>{ if (readOnly) return; for(const {name,value,options} of values) jar.set(name,value,{...options,httpOnly:true,sameSite:"lax",secure:true}); }}});
 }
 export function profileView(row: Record<string, unknown>, mfaEnabled = false): UserProfile { return {userId:String(row.user_id),displayName:String(row.display_name),timeZone:String(row.time_zone),isDemo:Boolean(row.is_demo),mfaEnabled,aiConsent:Boolean(row.ai_consent),autoLog:Boolean(row.auto_log),defaultPlaceId:row.default_place_id as string|null,defaultSleepingArrangement:(row.default_sleeping_arrangement??null) as UserProfile["defaultSleepingArrangement"],birthDate:row.birth_date instanceof Date?row.birth_date.toISOString().slice(0,10):typeof row.birth_date==="string"?row.birth_date.slice(0,10):null,biologicalSex:(row.biological_sex??null) as UserProfile["biologicalSex"]}; }
 export async function getUserProfile(userId:string):Promise<UserProfile|null> { const [row]=await getDb()`select * from public.profiles where user_id=${userId}`; return row?profileView(row):null; }
-export async function getAuthenticatedSession(options: {allowMfaPending?:boolean}={}) {
-  const supabase=await createAuthClient();
+export async function getAuthenticatedSession(options: {allowMfaPending?:boolean;readOnly?:boolean}={}) {
+  const supabase=await createAuthClient(options);
   const {data:{user},error}=await supabase.auth.getUser();
   if(error || !user) return null;
   const {data: verified,error:claimError}=await supabase.auth.getClaims();
@@ -25,8 +31,7 @@ export async function getAuthenticatedSession(options: {allowMfaPending?:boolean
   if(!live) return null;
   let [row]=await getDb()`select * from public.profiles where user_id=${user.id}`;
   if(!row) {
-    const owner=process.env.LIFEHINT_OWNER_EMAIL?.trim().toLowerCase();
-    if(!owner || user.email?.toLowerCase()!==owner) throw new HttpError(403,"NOT_ALLOWED","Denne kontoen har ikke tilgang.");
+    if(!allowLocalOwnerBootstrap(user.email)) throw new HttpError(403,"NOT_ALLOWED","Denne kontoen har ikke tilgang.");
     [row]=await getDb()`insert into public.profiles(user_id) values(${user.id}) on conflict(user_id) do update set user_id=excluded.user_id returning *`;
   }
   const [factor]=await getDb()`select id from auth.mfa_factors where user_id=${user.id} and status='verified' limit 1`;
@@ -40,7 +45,7 @@ export function requireRecentIdentity(session:AuthenticatedSession,now=Date.now(
   if(!methods?.some(item=>["otp","totp","mfa/totp"].includes(item.method) && item.timestamp*1000<=now+30000 && now-item.timestamp*1000<=10*60*1000)) throw new HttpError(403,"RECENT_AUTH_REQUIRED","Bekreft identiteten på nytt med en ny kode.");
 }
 export function webMcpAvailable(hostname: string) {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+  return isLoopbackHostname(hostname);
 }
 export async function sessionView(session:AuthenticatedSession|null, hostname = ""):Promise<SessionView> {
   const capabilities={openai:Boolean(process.env.OPENAI_API_KEY),garmin:false,frost:Boolean(process.env.FROST_CLIENT_ID)};

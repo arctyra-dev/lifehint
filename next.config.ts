@@ -4,7 +4,7 @@ const config: NextConfig = {
   poweredByHeader: false,
   distDir: process.env.LIFEHINT_BUILD_DIR ?? ".next",
   devIndicators: false,
-  serverExternalPackages: ["postgres", "exceljs", "geo-tz"],
+  serverExternalPackages: ["postgres", "exceljs", "geo-tz", "ffmpeg-static"],
   outputFileTracingIncludes: { "/api/*": ["./node_modules/geo-tz/data/**/*"] },
   async headers() {
     return [
