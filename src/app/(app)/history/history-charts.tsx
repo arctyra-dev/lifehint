@@ -72,7 +72,7 @@ function HistoryChart({ panel, dates, syncId }: { panel: HistoryTrendPanel; date
           <XAxis dataKey="date" tick={axisTick} tickLine={false} axisLine={false} minTickGap={24} tickFormatter={date => formatDate(date, false)}/>
           <YAxis width="auto" tick={axisTick} tickLine={false} axisLine={false} tickCount={4} tickFormatter={value => formatter.format(value)}
             domain={panel.metric.unit === "av 5" ? [1, 5] : ["auto", "auto"]}/>
-          <ChartTooltip content={<ChartTooltipContent labelFormatter={label => typeof label === "string" ? formatDate(label) : ""}
+          <ChartTooltip cursor={{ className: styles.chartCursor }} content={<ChartTooltipContent labelFormatter={label => typeof label === "string" ? formatDate(label) : ""}
             formatter={(_value, _name, item) => {
               if (item.dataKey === "hrvBaseline") {
                 const baseline = baselines?.get(item.payload?.date);
@@ -86,6 +86,7 @@ function HistoryChart({ panel, dates, syncId }: { panel: HistoryTrendPanel; date
           {panel.series.map((series, i) =>
             <Line key={series.id} name={series.label} dataKey={series.id} type="linear" stroke={`var(--color-${series.id})`}
               strokeDasharray={strokes[i % strokes.length]} strokeWidth={2} connectNulls={false} isAnimationActive={false}
+              activeDot={{ r: 5, fill: "var(--card)", stroke: "var(--data-focus)", strokeWidth: 2 }}
               dot={props => {
                 const { index, cx, cy } = props;
                 if (cx == null || cy == null) return null;

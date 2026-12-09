@@ -91,7 +91,7 @@ for (const width of [390, 1440]) test(`today and diary place Garmin readings in 
         const jump = page.getByRole("navigation", { name: "Gå til registrering" }).getByRole("link", { name, exact: true });
         expect((await jump.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       }
-      const score = await night.getByRole("radio", { name: "1 av 5", exact: true }).boundingBox();
+      const score = await night.getByRole("radio", { name: "Svært dårlig", exact: true }).boundingBox();
       const menu = await page.getByRole("navigation", { name: "Mobilmeny", exact: true }).boundingBox();
       expect(score).not.toBeNull(); expect(score!.y + score!.height).toBeLessThan(menu!.y);
     }

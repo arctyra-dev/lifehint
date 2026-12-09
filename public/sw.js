@@ -1,6 +1,26 @@
 /* Static-only PWA support. Personal responses never enter Cache Storage. */
-const STATIC_CACHE = "lifehint-static-v2";
-const STATIC_FILES = ["/icons/lifehint.svg", "/icons/lifehint-192.png", "/icons/lifehint-512.png"];
+const STATIC_CACHE = "lifehint-static-v3";
+const STATIC_FILES = ["/icons/lifehint-fold.svg", "/icons/lifehint-fold-192.png", "/icons/lifehint-fold-512.png"];
+const OFFLINE_PAGE = `<!doctype html>
+<html lang="nb">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LifeHint · Frakoblet</title>
+<style>
+  html { min-height: 100%; color-scheme: light dark; background: #FAF7F9; }
+  body { font: 16px system-ui; margin: auto; max-width: 460px; padding: 48px 24px; background: #FAF7F9; color: #241C2C; }
+  a { color: #6C3B83; }
+  @media (prefers-color-scheme: dark) {
+    html, body { background: #181821; }
+    body { color: #F0EAF4; }
+    a { color: #E0A0B9; }
+  }
+</style>
+<body>
+<h1>Du er frakoblet</h1>
+<p>LifeHint trenger nett for å hente og lagre private opplysninger. Ingen helsedata er lagret for frakoblet bruk.</p>
+<a href="/today">Prøv igjen</a>
+</body>
+</html>`;
 self.addEventListener("install", (event) => { event.waitUntil(caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_FILES))); });
 // Initial installation activates normally. Updates wait for a deliberate action.
 self.addEventListener("message", (event) => {
@@ -17,6 +37,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (event.request.mode === "navigate") {
-    event.respondWith(fetch(event.request).catch(() => new Response('<!doctype html><html lang="nb"><meta name="viewport" content="width=device-width,initial-scale=1"><title>LifeHint · Frakoblet</title><body style="font:16px system-ui;background:#F7F8FC;color:#172238;padding:48px 24px;max-width:460px;margin:auto"><h1>Du er frakoblet</h1><p>LifeHint trenger nett for å hente og lagre private opplysninger. Ingen helsedata er lagret for frakoblet bruk.</p><a href="/today" style="color:#4E57A8">Prøv igjen</a></body></html>', { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
+    event.respondWith(fetch(event.request).catch(() => new Response(OFFLINE_PAGE, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } })));
   }
 });

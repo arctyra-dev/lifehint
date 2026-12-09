@@ -68,7 +68,7 @@ test("manual day keeps unknown values and saves without a persistent receipt too
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto("/register?date=2026-10-22&kind=day");
   await expect(page.getByRole("heading", { name: "Denne dagen", exact: true })).toBeVisible();
-  await page.locator("#day").getByRole("radio", { name: "2 av 5", exact: true }).click();
+  await page.locator("#day").getByRole("radio", { name: "Lav", exact: true }).click();
   await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill("Dette er et uavhengig syntetisk testnotat.");
   expect(state.input()?.note).toBe("");
@@ -89,7 +89,7 @@ test("manual day keeps unknown values and saves without a persistent receipt too
   await page.screenshot({ path: path.join(evidence, "register-desktop-light-viewport.png") });
   await expect(page.getByRole("button", { name: "Angre siste endring" })).toHaveCount(0);
   await expect(page.locator("#day").getByRole("button",{name:"Mentalt stress",exact:true})).toBeVisible();
-  await expect(page.locator("#day").getByRole("radio",{name:"2 av 5",exact:true})).toBeChecked();
+  await expect(page.locator("#day").getByRole("radio",{name:"Lav",exact:true})).toBeChecked();
   await expect(page.locator("#day").getByLabel("Kort notat",{exact:true})).toHaveValue("Dette er et uavhengig syntetisk testnotat.");
 });
 
@@ -109,7 +109,7 @@ test("mobile night and theme remain usable without overflow", async ({ page }) =
   await page.setViewportSize({ width: 360, height: 900 });
   await page.goto("/register?date=2026-10-22&kind=night");
   await expect(page.locator("#night").getByLabel("Kort notat")).toBeVisible();
-  await page.locator("#night").getByRole("radio", { name: "4 av 5", exact: true }).click();
+  await page.locator("#night").getByRole("radio", { name: "God", exact: true }).click();
   await expect(page.locator("#night").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await mkdir(evidence, { recursive: true });

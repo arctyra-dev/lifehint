@@ -43,6 +43,25 @@ async function browserLifecycleFixture(page: Page, options: { waiting?: boolean;
   }, options);
 }
 
+test("the Fold wordmark follows the app theme and links home at both widths", async ({ page }) => {
+  await syntheticApi(page);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/me");
+
+  const desktopBrand = page.locator(".sidebar").getByRole("link", { name: "LifeHint", exact: true });
+  await expect(desktopBrand).toHaveAttribute("href", "/today");
+  await expect(desktopBrand.getByRole("img", { name: "LifeHint" })).toBeVisible();
+  await expect(desktopBrand).toHaveCSS("color", "rgb(250, 246, 255)");
+
+  await page.evaluate(() => localStorage.setItem("theme", "light"));
+  await page.reload();
+  await page.setViewportSize({ width: 360, height: 800 });
+  const mobileBrand = page.locator(".mobile-header").getByRole("link", { name: "LifeHint", exact: true });
+  await expect(mobileBrand).toHaveAttribute("href", "/today");
+  await expect(mobileBrand.getByRole("img", { name: "LifeHint" })).toBeVisible();
+  await expect(mobileBrand).toHaveCSS("color", "rgb(67, 36, 69)");
+});
+
 test("install invitation handles dismissal, acceptance and appinstalled without inventing installation", async ({ page }) => {
   await browserLifecycleFixture(page);
   await syntheticApi(page);
@@ -125,7 +144,7 @@ test("service worker waits for a same-origin activation message and caches only 
   handlers.get("install")!({ waitUntil });
   await Promise.all(work);
   expect(skips).toBe(0);
-  expect(cached.sort()).toEqual(["/icons/lifehint-192.png", "/icons/lifehint-512.png", "/icons/lifehint.svg"]);
+  expect(cached.sort()).toEqual(["/icons/lifehint-fold-192.png", "/icons/lifehint-fold-512.png", "/icons/lifehint-fold.svg"]);
   handlers.get("message")!({ waitUntil, data: { type: "ACTIVATE_UPDATE" }, source: { url: "https://unrelated.example/" } });
   expect(skips).toBe(0);
   handlers.get("message")!({ waitUntil, data: { type: "ACTIVATE_UPDATE" }, source: { url: "http://localhost:3018/me" } });
@@ -173,7 +192,7 @@ test("a real waiting worker activates only through the explicit control without 
     for (const name of await caches.keys()) if (name.startsWith("lifehint-static-")) for (const request of await (await caches.open(name)).keys()) urls.push(new URL(request.url).pathname);
     return urls.sort();
   });
-  expect(stored).toEqual(["/icons/lifehint-192.png", "/icons/lifehint-512.png", "/icons/lifehint.svg"]);
+  expect(stored).toEqual(["/icons/lifehint-fold-192.png", "/icons/lifehint-fold-512.png", "/icons/lifehint-fold.svg"]);
 });
 
 test("actual Chromium reports the manifest installable and real worker storage contains only icons", async () => {
@@ -197,6 +216,6 @@ test("actual Chromium reports the manifest installable and real worker storage c
     for (const name of await caches.keys()) if (name.startsWith("lifehint-static-")) for (const request of await (await caches.open(name)).keys()) urls.push(new URL(request.url).pathname);
     return urls.sort();
   });
-  expect(stored).toEqual(["/icons/lifehint-192.png", "/icons/lifehint-512.png", "/icons/lifehint.svg"]);
+  expect(stored).toEqual(["/icons/lifehint-fold-192.png", "/icons/lifehint-fold-512.png", "/icons/lifehint-fold.svg"]);
   } finally { await context.close(); }
 });

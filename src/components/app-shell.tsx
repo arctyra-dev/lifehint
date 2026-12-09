@@ -3,7 +3,7 @@
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Suspense, useEffect, type ReactNode } from "react";
-import { Activity, CalendarDays, ChartNoAxesCombined, House, HeartPulse, Dumbbell, Settings, LoaderCircle } from "lucide-react";
+import { CalendarDays, ChartNoAxesCombined, House, HeartPulse, Dumbbell, Settings, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,7 @@ import {useResource} from "@/hooks/use-resource";
 import type {WorkoutProgram,WorkoutTemplateSummary} from "@/domain/workouts";
 import { cn } from "@/lib/utils";
 import { WebMcpProvider } from "@/components/webmcp-provider";
+import { BrandLogo } from "@/components/brand-logo";
 
 const navigation = [{ href: "/today", label: "I dag", icon: House }, { href: "/history", label: "Dagbok", icon: CalendarDays }, { href: "/insights", label: "Innsikt", icon: ChartNoAxesCombined }, { href: "/training", label: "Trening", icon: Dumbbell }, { href: "/health", label: "Helse", icon: HeartPulse }];
 function NavigationPending({ label }: { label: string }) {
@@ -46,7 +47,7 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
   const shell = <div className="app-shell">
     <a href="#main" className="skip-link">Hopp til innhold</a>
     <aside className="sidebar">
-      <Link href="/today" className="brand"><span className="brand-mark"><Activity aria-hidden="true"/></span>LifeHint</Link>
+      <Link href="/today" className="brand"><BrandLogo/></Link>
       <nav aria-label="Hovedmeny" className="desktop-nav">
         {navigation.map(({ href, label, icon: Icon }) => <div key={href}>
           <Link href={href} aria-current={isCurrent(href) ? "page" : undefined} className={cn("nav-link relative", isCurrent(href) && "nav-active")}><Icon aria-hidden="true"/>{label}<NavigationPending label={label}/></Link>
@@ -62,11 +63,11 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
     </aside>
     <div className="workspace">
       <header className="mobile-header">
-        <Link href="/today" className="brand"><span className="brand-mark"><Activity aria-hidden="true"/></span>LifeHint</Link>
+        <Link href="/today" className="brand"><BrandLogo/></Link>
         <div className="wrap">
           {trainingEnabled && <TrainingMobileMenu {...trainingMenu}/>}
           <Button asChild variant="ghost" size="icon" className="size-11" aria-label="Innstillinger">
-            <Link href="/settings" aria-current={settingsActive ? "page" : undefined} className={cn("relative", settingsActive && "nav-active")}><Settings aria-hidden="true"/><NavigationPending label="Innstillinger"/></Link>
+            <Link href="/settings" aria-current={settingsActive ? "page" : undefined} className={cn("relative text-muted-foreground", settingsActive && "nav-active")}><Settings aria-hidden="true"/><NavigationPending label="Innstillinger"/></Link>
           </Button>
         </div>
       </header>

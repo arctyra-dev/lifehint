@@ -33,8 +33,10 @@ async function setup(page: Page, mode: "normal" | "held" | "lost" | "conflict" =
 
 test("discrete values save immediately while an unblurred note and the other period stay untouched", async ({ page }) => {
   const { writes, release } = await setup(page, "held"); const night = page.locator("#night"), day = page.locator("#day");
+  await expect(night.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(day.getByRole("radio", { checked: true })).toHaveCount(0);
   expect(writes).toEqual([]); await expect(page.getByRole("button", { name: /^Lagre (dag|natt)$/ })).toHaveCount(0);
-  await night.getByRole("radio", { name: "3 av 5", exact: true }).click();
+  await night.getByRole("radio", { name: "Middels", exact: true }).click();
   await expect.poll(() => writes.length).toBe(1);
   await expect(night.getByRole("status")).toHaveText("Lagrer …");
   await night.getByLabel("Kort notat").fill("Syntetisk tekst mens lagring pågår");
@@ -49,14 +51,24 @@ test("discrete values save immediately while an unblurred note and the other per
   await expect(page.locator('[data-sonner-toast]')).toHaveCount(0);
   await expect(day.getByLabel("Kort notat")).toHaveValue("");
   await page.reload(); await expect(night.getByLabel("Kort notat")).toHaveValue("Syntetisk tekst mens lagring pågår");
+  const rating = night.getByRole("radio", { name: "Middels", exact: true });
+  await expect(rating).toBeChecked();
+  await rating.click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2]).toMatchObject({ quality: null, energy: null, expectedRevision: 2 });
+  await expect(night.getByRole("status")).toHaveText("Lagret");
+  await page.reload();
+  await expect(night.getByRole("radio")).toHaveCount(5);
+  await expect(night.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(day.getByRole("radio", { checked: true })).toHaveCount(0);
 });
 
 test("retry reuses the unresolved request and then sends the newer edit", async ({ page }) => {
   const { writes } = await setup(page, "lost"); const day = page.locator("#day");
-  await day.getByRole("radio", { name: "2 av 5", exact: true }).click();
+  await day.getByRole("radio", { name: "Lav", exact: true }).click();
   await expect(day.getByRole("button", { name: "Prøv lagring igjen", exact: true })).toBeVisible();
   await expect(day.getByRole("status")).toContainText("ikke lagret");
-  await day.getByRole("radio", { name: "5 av 5", exact: true }).click();
+  await day.getByRole("radio", { name: "Svært høy", exact: true }).click();
   expect(writes).toHaveLength(1);
   await day.getByRole("button", { name: "Prøv lagring igjen", exact: true }).click();
   await expect.poll(() => writes.length).toBe(3);
@@ -70,12 +82,12 @@ test("a revision conflict keeps the local note and pauses autosave until explici
   await expect(night.getByRole("button", { name: "Sammenlign med lagret versjon", exact: true })).toBeVisible();
   await expect(night.getByRole("status")).toContainText("ikke lagret");
   await expect(night.getByLabel("Kort notat")).toHaveValue("Syntetisk lokalt notat");
-  await night.getByRole("radio", { name: "4 av 5", exact: true }).click(); expect(writes).toHaveLength(1);
+  await night.getByRole("radio", { name: "God", exact: true }).click(); expect(writes).toHaveLength(1);
   await night.getByRole("button", { name: "Sammenlign med lagret versjon", exact: true }).click();
   await expect(page.getByRole("dialog")).toContainText("Syntetisk endring fra annen økt");
   await page.getByRole("dialog").getByRole("button", { name: "Last inn lagret versjon", exact: true }).click();
   await expect(night.getByLabel("Kort notat")).toHaveValue("Syntetisk endring fra annen økt");
-  await night.getByRole("radio", { name: "5 av 5", exact: true }).click();
+  await night.getByRole("radio", { name: "Svært god", exact: true }).click();
   await expect.poll(() => writes.length).toBe(2); expect(writes[1]).toMatchObject({ expectedRevision: 7, quality: 5, note: "Syntetisk endring fra annen økt" });
   async function dayFocus() { await page.locator("#day").focus(); }
 });

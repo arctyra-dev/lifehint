@@ -32,6 +32,7 @@
 .chartSwatch { display: inline-block; align-self: center; width: .55rem; border-top: 2px solid; }
 .baselineSwatch { display: inline-block; align-self: center; width: .55rem; height: .55rem; border: 1px solid var(--chart-4); background: color-mix(in oklab, var(--chart-4) 30%, transparent); }
 .chartPlot { width: 100%; height: clamp(11rem, 24vw, 15rem); min-width: 0; aspect-ratio: auto; }
+.chartPlot .chartCursor { stroke: var(--data-focus); stroke-dasharray: 4 4; }
 .chartValues { min-width: 0; border-block-start: 1px solid var(--border); }
 .chartValues summary { cursor: pointer; align-content: center; min-height: 44px; font-size: .875rem; }
 .chartValues th[scope="row"] { padding-inline: .5rem; font-weight: 500; text-align: start; }

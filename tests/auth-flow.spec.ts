@@ -183,8 +183,9 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   const secondNote = `${firstNote} · revidert`;
   await page.goto(`/register?date=${date}&kind=day`);
   const rating=beforeDay.data?.entry?.energy===3?2:3;
+  const ratingLabel = rating === 2 ? "Lav" : "Middels";
   const ratingSave=page.waitForResponse(response=>response.url()===`${testWebOrigin}/api/day`&&response.request().method()==="PUT");
-  await page.locator("#day").getByRole("radio", { name: `${rating} av 5`, exact: true }).check();
+  await page.locator("#day").getByRole("radio", { name: ratingLabel, exact: true }).check();
   const ratingResponse=await ratingSave;expect(ratingResponse.status()).toBe(200);
   const rated=await ratingResponse.json() as ApiResponse<DailyEntry>;
   expect(rated.data?.revision).toBe((beforeDay.data?.entry?.revision??0)+1);
@@ -201,7 +202,7 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   await expect(page.locator("#day").getByRole("status").filter({hasText:/^Lagret$/})).toBeVisible();
   await page.reload();
   await expect(page.locator("#day").getByLabel("Kort notat", { exact: true })).toHaveValue(firstNote);
-  await expect(page.locator("#day").getByRole("radio", { name: `${rating} av 5`, exact: true })).toBeChecked();
+  await expect(page.locator("#day").getByRole("radio", { name: ratingLabel, exact: true })).toBeChecked();
   await page.locator("#day").getByLabel("Kort notat", { exact: true }).fill(secondNote);
   const secondSave = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/day` && response.request().method() === "PUT");
   await page.locator("#day").getByLabel("Kort notat",{exact:true}).blur();

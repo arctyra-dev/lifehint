@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 112 112">
+  <title>LifeHint</title>
+  <defs>
+    <linearGradient id="fold-kobber-front" x1="8%" y1="6%" x2="86%" y2="92%"><stop offset="0" stop-color="#FFE0C2"/><stop offset="0.51" stop-color="#EFA58E"/><stop offset="1" stop-color="#B65BA4"/></linearGradient>
+    <linearGradient id="fold-kobber-fold" x1="90%" y1="28%" x2="16%" y2="94%"><stop offset="0" stop-color="#E0A0B9"/><stop offset="0.51" stop-color="#AA609C"/><stop offset="1" stop-color="#6C3B83"/></linearGradient>
+    <linearGradient id="fold-kobber-edge" x2="100%" y2="70%"><stop stop-color="#FFE0C2" stop-opacity=".12"/><stop offset=".64" stop-color="#FFE0C2" stop-opacity=".79"/><stop offset="1" stop-color="#FFE0C2" stop-opacity=".92"/></linearGradient>
+  </defs>
+  <rect width="112" height="112" fill="#2E1F35"/>
+  <g transform="translate(56 56) scale(.74) translate(-59.5 -53)">
+    <path d="M16 12h29c7 0 13 5 13 12v44H33Z" fill="url(#fold-kobber-front)"/>
+    <path d="M16 12c8 30 17 43 32 52 6 4 13 5 22 5h31L82 94H46c-18 0-30-12-30-28Z" fill="url(#fold-kobber-fold)"/>
+    <path d="M16 12c11 30 21 42 33 49 6 3 13 4 22 4h32l-2 4H70c-9 0-16-1-22-5-15-9-24-22-32-52Z" fill="url(#fold-kobber-edge)"/>
+  </g>
+</svg>

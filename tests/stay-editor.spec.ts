@@ -76,7 +76,7 @@ test("an archived historical place retains its frozen geographic version when th
   await expect(page.getByRole("option", { name: "Syntetisk New York", exact: true })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape"); await page.keyboard.press("Escape"); await expect(dialog).toHaveCount(0);
   expect(posted).toEqual([]);
-  await night.locator('[aria-label="4 av 5"]').click();
+  await night.getByRole("radio", { name: "God", exact: true }).click();
   await expect.poll(() => posted.length).toBe(1);
   expect(posted[0]).toMatchObject({ date: "2026-10-20", kind: "night", quality: 4, placeId, placeVersionId: historicalVersion, expectedRevision: 1 });
   expect(otherWrites).toEqual([]);

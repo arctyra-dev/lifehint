@@ -69,7 +69,7 @@ test('an empty night keeps its suggested sleep default after a new daytime defau
  await editor.getByLabel('Søk etter sted').fill('Oslo');await editor.getByRole('option',{name:'Oslo, Norge',exact:true}).click();await editor.getByLabel('Navn',{exact:true}).fill('Syntetisk oppdatert standardsted');await editor.getByRole('switch',{name:'Bruk som standardsted'}).click();await editor.getByRole('button',{name:'Lagre sted',exact:true}).click();await expect(editor).toHaveCount(0);
  await expect(night.getByRole('button',{name:/endre sted for natten$/})).toContainText('Syntetisk oppdatert standardsted');
  await expect(sleep).toHaveText('Delt seng');expect(savedInputs.filter(input=>input.kind==='night')).toHaveLength(0);
- await night.getByRole('radio',{name:'3 av 5',exact:true}).click();await expect.poll(()=>savedInputs.find(input=>input.kind==='night')?.sleepingArrangement).toBe('shared_bed');
+ await night.getByRole('radio',{name:'Middels',exact:true}).click();await expect.poll(()=>savedInputs.find(input=>input.kind==='night')?.sleepingArrangement).toBe('shared_bed');
 });
 
 test("factor badges flow across the section, distinguish details and retain inline save feedback", async ({ page }) => {
@@ -92,7 +92,7 @@ test("factor badges flow across the section, distinguish details and retain inli
   await expect(night.getByText(/Valg lagres automatisk/)).toHaveCount(0);
   const status = night.getByRole("status");
   await expect(status).toHaveText("Lagret");
-  await night.getByRole("radio",{name:"3 av 5",exact:true}).click();
+  await night.getByRole("radio",{name:"Middels",exact:true}).click();
   await expect.poll(()=>savedInputs.length).toBe(1);
   expect(savedInputs[0]).toMatchObject({ kind: "night", quality: 3 });
   await expect(status).toHaveText("Lagret");
@@ -236,7 +236,7 @@ test("a revision conflict preserves an open factor draft until the journal compa
   });
   try {
     const night=page.locator("#night");
-    await night.getByRole("radio",{name:"3 av 5",exact:true}).click();await expect.poll(()=>attempts).toBe(1);
+    await night.getByRole("radio",{name:"Middels",exact:true}).click();await expect.poll(()=>attempts).toBe(1);
     await night.getByRole("button",{name:"Syntetisk faktor · Syntetisk A",exact:true}).click();
     const dialog=page.getByRole("dialog",{name:"Mulige påvirkningsfaktorer"});
     await dialog.getByLabel("Detaljer for Syntetisk faktor",{exact:true}).fill("Mitt syntetiske faktorutkast");

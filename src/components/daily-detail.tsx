@@ -14,7 +14,7 @@ export function DailyObservation({ context }: { context: DayContextView }) {
   if (!context.insight && !garminNeedsAttention) return null;
   return <section className={styles.context} aria-label="Dagsobservasjon">
     <h2 className="sr-only">Dagsobservasjon</h2>
-    {context.insight && <article className={styles.observation} aria-label={context.insight.title}>
+    {context.insight && <article className={`${styles.observation}${context.insight.category === "observation" ? " insight-featured" : ""}`} aria-label={context.insight.title}>
       <InsightView insight={context.insight}/>
     </article>}
     {garminNeedsAttention && <p className={styles.notice}>Garmin-tilkoblingen trenger oppfølging. <Link href="/settings#tilkoblinger" className="text-primary underline">Garmin-innstillinger</Link></p>}

@@ -2,10 +2,12 @@
 .historicalPage { display: grid; min-width: 0; gap: 1rem; }
 .observation {
   min-width: 0;
+}
+.observation:not(:global(.insight-featured)) {
   padding: clamp(1rem, 3vw, 1.5rem);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  background: var(--card);
+  background-color: var(--card);
   color: var(--card-foreground);
 }
 .observation > div { gap: .875rem; }
@@ -32,6 +34,8 @@
 .periodLinks a:hover { background: var(--accent); }
 .periodLinks a:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .periodLinks svg { width: 1rem; height: 1rem; }
+.periodLinks a[href="#night"] > svg { color: var(--night-accent); }
+.periodLinks a[href="#day"] > svg { color: var(--day-accent); }
 @media (max-width: 1023px) {
   .periodLinks { gap: .125rem; }
   .periodLinks a { min-inline-size: 44px; min-block-size: 44px; justify-content: center; }

@@ -51,7 +51,7 @@ test("night choices save on the historical night-to date, retain other edits and
     expect(writes.at(-1)).toMatchObject({ date: "2026-10-20", kind: "night", sleepingArrangement: value, rememberedLater: true });
     await page.reload(); await expect(arrangement).toHaveText(arrangementShort[value]);
   }
-  await night.getByRole("radio", { name: "3 av 5", exact: true }).click();
+  await night.getByRole("radio", { name: "Middels", exact: true }).click();
   await expect.poll(() => writes.at(-1)).toMatchObject({ quality: 3, sleepingArrangement: "shared_bed" });
   await expect(night.getByRole("status")).toContainText("Lagret");
   await chooseArrangement(page, "unknown"); await expect.poll(() => writes.at(-1)).toMatchObject({ quality: 3, sleepingArrangement: null });
@@ -88,7 +88,7 @@ test("conflict comparison retains local context until the saved version is expli
   const dialog = page.getByRole("dialog"); await expect(dialog).toContainText("Soveforhold: Alene"); await expect(dialog).toContainText("Soveforhold: Sammen – delt seng");
   await dialog.getByRole("button", { name: "Behold utkastet", exact: true }).click(); await chooseArrangement(page, "shared_room"); expect(writes).toHaveLength(1);
   await night.getByRole("button", { name: "Sammenlign med lagret versjon", exact: true }).click(); await dialog.getByRole("button", { name: "Last inn lagret versjon", exact: true }).click();
-  await expect(arrangement).toHaveText("Delt seng"); await night.getByRole("radio", { name: "4 av 5", exact: true }).click();
+  await expect(arrangement).toHaveText("Delt seng"); await night.getByRole("radio", { name: "God", exact: true }).click();
   await expect.poll(() => writes.length).toBe(2); expect(writes[1]).toMatchObject({ expectedRevision: 7, quality: 4, sleepingArrangement: "shared_bed" });
 });
 

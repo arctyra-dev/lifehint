@@ -36,6 +36,46 @@ async function expectObservation(page: Page) {
   await expect(card.getByText(dashboard.insight!.text, { exact: true })).toBeVisible();
 }
 
+test("section links scroll smoothly on mobile and honor reduced motion", async ({ page }) => {
+  await fixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/today");
+  await expect(page.locator("#day fieldset")).toBeVisible();
+  await expect(page.locator("#night fieldset")).toBeVisible();
+  await expectObservation(page);
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "smooth");
+
+  const registration = page.getByRole("navigation", { name: "Gå til registrering" });
+  const dayLink = registration.getByRole("link", { name: "Dag", exact: true });
+  const positions = await dayLink.evaluate(async link => {
+    const section = document.getElementById("day");
+    if (!(link instanceof HTMLAnchorElement) || !section) throw new Error("Expected a link to the day section");
+    const positions = [window.scrollY];
+    link.click();
+    const deadline = performance.now() + 3500;
+    while (Math.abs(section.getBoundingClientRect().top - 24) > 1 && performance.now() < deadline) {
+      positions.push(await new Promise<number>(resolve => requestAnimationFrame(() => resolve(window.scrollY))));
+    }
+    return positions;
+  });
+  expect(new Set(positions).size).toBeGreaterThan(2);
+  await expect(page).toHaveURL(/#day$/);
+  await expect(page.locator("#day")).toBeFocused();
+  await expect.poll(() => page.locator("#day").evaluate(element => Math.round(element.getBoundingClientRect().top))).toBe(24);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(page.locator("html")).toHaveCSS("scroll-behavior", "auto");
+  const nightLink = registration.getByRole("link", { name: "Natt", exact: true });
+  await nightLink.evaluate(link => {
+    if (link instanceof HTMLElement) link.focus({ preventScroll: true });
+  });
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/#night$/);
+  await expect(page.locator("#night")).toBeFocused();
+  await expect.poll(() => page.locator("#night").evaluate(element => Math.round(element.getBoundingClientRect().top))).toBe(24);
+});
+
 test("pointer press gives feedback without breaking dialog or keyboard and reduced-motion use", async ({ page }) => {
   await fixture(page);
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -43,7 +83,7 @@ test("pointer press gives feedback without breaking dialog or keyboard and reduc
   await expectObservation(page);
   const trigger = page.getByRole("button", { name: "Se grunnlaget", exact: true });
   await expect(trigger).toBeVisible();
-  await trigger.evaluate(element => element.scrollIntoView({ block: "center" }));
+  await trigger.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
   const box = (await trigger.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
@@ -86,6 +126,11 @@ for (const width of [360, 390, 768, 834, 1024, 1440]) {
     for (const theme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: theme });
       await expect(page.locator("html")).toHaveClass(new RegExp(theme));
+      await expect(page.locator("body")).toHaveCSS("background-image", /radial-gradient/);
+      await expect((width < 1024 ? mobile : desktop).getByRole("link", { name: "I dag", exact: true })).toHaveCSS("background-image", /linear-gradient/);
+      await expect(page.locator("#day")).toHaveCSS("background-image", /linear-gradient/);
+      await expect(page.locator("#night")).toHaveCSS("background-image", /linear-gradient/);
+      await expect(page.getByRole("article", { name: dashboard.insight!.title, exact: true })).toHaveCSS("background-image", /linear-gradient/);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({ path: `.local/frontend-refinement-evidence/today-${width}-${theme}.png`, fullPage: true });
     }
@@ -95,6 +140,7 @@ for (const width of [360, 390, 768, 834, 1024, 1440]) {
     await page.getByRole("button", { name: "Legg til tilstand", exact: true }).click();
     const healthDialog = page.getByRole("dialog", { name: "Legg til tilstand", exact: true });
     await expect(healthDialog).toBeVisible();
+    await expect(healthDialog).toHaveCSS("background-image", /linear-gradient/);
     const dialogBounds = await healthDialog.boundingBox();
     const form = await healthDialog.getByLabel("Navn", { exact: true }).locator("xpath=ancestor::form").boundingBox();
     expect(content).not.toBeNull(); expect(dialogBounds).not.toBeNull(); expect(form).not.toBeNull();

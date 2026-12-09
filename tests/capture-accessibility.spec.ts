@@ -11,13 +11,15 @@ test("journal controls have distinct names and mobile targets are usable", async
   });
   await page.goto('/history/2026-10-20');
   const day = page.locator('#day');
-  await expect(page.locator('#night').getByRole('radiogroup', { name: 'Søvnkvalitet fra 1 til 5' })).toBeVisible();
-  const energy = day.getByRole('radiogroup', { name: 'Energi fra 1 til 5' });
-  await expect(energy).toBeVisible();
-  await energy.getByRole('radio', { name: '1 av 5' }).focus();
+  const sleep = page.locator('#night').getByRole('radiogroup', { name: 'Hvordan opplevde du søvnen?' });
+  await expect(sleep.getByRole('radio')).toHaveText(['Svært dårlig', 'Dårlig', 'Middels', 'God', 'Svært god']);
+  const energy = day.getByRole('radiogroup', { name: 'Hvordan var energien?' });
+  await expect(energy.getByRole('radio')).toHaveText(['Svært lav', 'Lav', 'Middels', 'Høy', 'Svært høy']);
+  await energy.getByRole('radio', { name: 'Svært lav' }).focus();
   await page.keyboard.press('ArrowRight');
-  await expect(energy.getByRole('radio', { name: '2 av 5' })).toBeFocused();
-  for (const target of [page.getByRole('link', {name:'Natt',exact:true}), page.getByRole('link', {name:'Dag',exact:true}), day.getByRole('radio', {name:'1 av 5'}), page.getByRole('link', {name:'Innstillinger',exact:true})]) {
+  await expect(energy.getByRole('radio', { name: 'Lav', exact: true })).toBeFocused();
+  await expect(energy.getByRole('radio', { checked: true })).toHaveCount(0);
+  for (const target of [page.getByRole('link', {name:'Natt',exact:true}), page.getByRole('link', {name:'Dag',exact:true}), day.getByRole('radio', {name:'Svært lav'}), page.getByRole('link', {name:'Innstillinger',exact:true})]) {
     const box = await target.boundingBox();
     expect(box && [box.width, box.height]).toEqual([expect.any(Number), expect.any(Number)]);
     expect(box!.width).toBeGreaterThanOrEqual(44);

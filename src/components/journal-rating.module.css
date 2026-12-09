@@ -1,0 +1,55 @@
+.question > svg {
+  inline-size: 1rem;
+  block-size: 1rem;
+  flex-shrink: 0;
+  color: var(--period-accent, var(--primary));
+}
+
+.options {
+  display: grid;
+  inline-size: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 2.75rem), 1fr));
+  gap: .375rem;
+  align-items: stretch;
+}
+
+.option {
+  inline-size: 100%;
+  block-size: auto;
+  min-block-size: 2.75rem;
+  padding: .375rem .125rem;
+  border: 1px solid var(--input);
+  border-radius: var(--radius-md);
+  background: var(--card);
+  font-size: .8125rem;
+  line-height: 1.2;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.option:hover {
+  background: var(--muted);
+}
+
+.option[aria-checked="true"] {
+  background: var(--accent) var(--selection-gradient);
+  border-color: var(--selection-outline);
+  box-shadow: inset 0 0 0 1px var(--selection-outline);
+  color: var(--accent-foreground);
+  font-weight: 700;
+}
+
+.option:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 420px) {
+  .option { font-size: .75rem; }
+}
+
+@media (max-width: 350px) {
+  .options { column-gap: .1875rem; }
+  .option { padding-inline: 0; font-size: .71875rem; }
+}
