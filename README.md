@@ -61,7 +61,7 @@ Under **Innstillinger → LifeHint som app** finnes installasjon når nettlesere
 
 Analyser beregnes i backend og lagres med kildegrunnlag, tidspunkt, algoritmeversjon og tidssone. Median og variasjon bruker de foregående 42 dagene med minst 21 sammenlignbare målinger. Faktor- og værgrupper krever også minst 7 dager i hver gruppe. Manglende svar blir aldri til «nei», og værvarsel brukes ikke som målt historisk vær. Dagsfaktorer kan sammenlignes med samme dags energi og den påfølgende nattens søvn; nattvær knyttes til riktig natt-til-dato. Sammenhenger beskrives uten sykdomsprediksjon.
 
-Etterregistrering og kildeendringer kølegger berørte beregninger på nytt. Gamle versjoner beholder opplysningene som var kjent da de ble laget. Bekreftede opphold oppdaterer stedskonteksten også uten værdekning. Hvert opphold kan omfatte opptil 366 lokale datoer; manuell værsynkronisering kølegger nåværende dato og opptil 365 historiske datoer per kjøring. Lengre opphold deles opp, og resterende værhull kan hentes ved ny synkronisering.
+Etterregistrering og kildeendringer kølegger berørte beregninger på nytt. Gamle versjoner beholder opplysningene som var kjent da de ble laget. Bekreftede opphold oppdaterer stedskonteksten også uten værdekning. LifeHint henter vær i bakgrunnen. Hvert opphold kan omfatte opptil 366 lokale datoer.
 
 ## Historisk import
 
@@ -76,7 +76,7 @@ Detaljerte rapporter lagres privat i samme mappe. Importen retter det eksplisitt
 
 ## Innlogging og gjenoppretting
 
-Nye offentlige kontoer er sperret. Eksisterende brukere logger inn med e-postkode; valgfri autentiseringsapp håndheves både i API og database. Eksport, Garmin-nøkkel og kontosletting krever nylig bekreftet identitet.
+Nye offentlige kontoer er sperret. Eksisterende brukere logger inn med e-postkode. Kontoer med en aktiv autentiseringsapp må fortsatt bekrefte innloggingen med den. Eksport, Garmin-nøkkel og kontosletting krever nylig bekreftet identitet.
 
 Ved mistet autentiseringsapp kan maskinens lokale administrator kjøre følgende med sin konfigurerte eieradresse:
 

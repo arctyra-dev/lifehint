@@ -66,31 +66,31 @@ test("install invitation handles dismissal, acceptance and appinstalled without 
   await browserLifecycleFixture(page);
   await syntheticApi(page);
   await page.goto("/me");
-  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
-  await expect(page.getByText("LifeHint som app", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "LifeHint som app", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Installering", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Installer LifeHint", exact: true })).toHaveCount(0);
   await page.evaluate(() => (window as unknown as Window & { inviteInstallation: (outcome: string) => void }).inviteInstallation("dismissed"));
   await page.getByRole("button", { name: "Installer LifeHint", exact: true }).click();
-  await expect(page.getByText("Installasjonen ble avbrutt. Du kan fortsette i nettleseren.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Installasjonen ble avbrutt.", { exact: true })).toBeVisible();
   expect(await page.evaluate(() => (window as unknown as Window & { pwaFixture: { prompts: number } }).pwaFixture.prompts)).toBe(1);
-  await expect(page.getByText("LifeHint er installert på enheten.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("LifeHint er installert.", { exact: true })).toHaveCount(0);
   await page.evaluate(() => (window as unknown as Window & { inviteInstallation: (outcome: string) => void }).inviteInstallation("accepted"));
   await page.getByRole("button", { name: "Installer LifeHint", exact: true }).click();
-  await expect(page.getByText("Installasjonen er startet. Følg nettleserens dialog.", { exact: true })).toBeVisible();
-  await expect(page.getByText("LifeHint er installert på enheten.", { exact: true })).toHaveCount(0);
+  await expect(page.getByText("Installasjonen er i gang.", { exact: true })).toBeVisible();
+  await expect(page.getByText("LifeHint er installert.", { exact: true })).toHaveCount(0);
   await page.evaluate(() => window.dispatchEvent(new Event("appinstalled")));
-  await expect(page.getByText("LifeHint er installert på enheten.", { exact: true })).toBeVisible();
+  await expect(page.getByText("LifeHint er installert.", { exact: true })).toBeVisible();
 });
 
 test("iOS fallback gives truthful instructions and standalone mode is detected", async ({ page }) => {
   await browserLifecycleFixture(page, { ios: true });
   await syntheticApi(page);
   await page.goto("/me");
-  await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
-  await expect(page.getByText(/På iPhone eller iPad: åpne LifeHint i Safari/)).toBeVisible();
+  await page.getByRole("button", { name: "LifeHint som app", exact: true }).click();
+  await expect(page.getByText(/På iPhone eller iPad åpner du LifeHint i Safari/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Installer LifeHint", exact: true })).toHaveCount(0);
   await page.evaluate(() => { Object.defineProperty(navigator, "standalone", { configurable: true, value: true }); window.dispatchEvent(new Event("appinstalled")); });
-  await expect(page.getByText("LifeHint kjører som installert app.", { exact: true })).toBeVisible();
+  await expect(page.getByText("LifeHint er installert.", { exact: true })).toBeVisible();
 });
 
 test("waiting update activates explicitly and never reloads until separately confirmed", async ({ page }) => {
@@ -98,12 +98,14 @@ test("waiting update activates explicitly and never reloads until separately con
   await syntheticApi(page);
   await page.goto("/me");
   await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
+  await page.getByRole("button", { name: "LifeHint som app", exact: true }).click();
   await expect(page.getByRole("button", { name: "Aktiver oppdatering", exact: true })).toBeVisible();
   const evidence = ".superpowers/sdd/2026-10-23-lifehint-local-first-draft/ui-evidence";
   mkdirSync(evidence, { recursive: true });
-  for (const viewport of [{ width: 1440, height: 1000, name: "desktop" }, { width: 360, height: 900, name: "mobile" }]) {
+  for (const viewport of [{ width: 1440, height: 1000, name: "desktop" }, { width: 360, height: 900, name: "mobile" }] as const) {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await page.getByText("LifeHint som app", { exact: true }).evaluate((title) => title.closest('[data-slot="card"]')?.scrollIntoView({ block: "start" }));
+    await page.emulateMedia({ colorScheme: viewport.name === "mobile" ? "dark" : "light" });
+    await page.getByRole("heading", { name: "Installering", exact: true }).evaluate((title) => title.closest('[data-slot="card"]')?.scrollIntoView({ block: "start", behavior: "instant" }));
     await page.screenshot({ path: `${evidence}/pwa-settings-${viewport.name}-viewport.png` });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
@@ -167,6 +169,7 @@ test("a real waiting worker activates only through the explicit control without 
   await syntheticApi(page);
   await page.goto("/me");
   await page.getByRole("button", { name: "Profil og utseende", exact: true }).click();
+  await page.getByRole("button", { name: "LifeHint som app", exact: true }).click();
   await expect(page.locator("#display-name")).toHaveValue("Syntetisk PWA-test");
   await page.evaluate(async () => { await navigator.serviceWorker.ready; });
   await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller?.scriptURL ?? ""), { timeout: 20_000 }).toBe("http://localhost:3018/sw.js");

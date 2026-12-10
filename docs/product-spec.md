@@ -5,7 +5,7 @@ Approved product direction: a private Norwegian health PWA connecting measured G
 Scope update from the user, 2026-10-23: speech recording and live transcription acceptance are deferred. The current draft uses the manual form and optional OpenAI text interpretation. Keep the existing audio processing foundation for later, but offer no recording control in this release. Continue improving the existing interface and Norwegian copy before the joint product review.
 
 ## Required behavior
-- Auth via email OTP, private registration allowlist, optional TOTP enforced server-side and in data access. Per-user RLS, same-owner relations and explicit recent authentication for sensitive operations.
+- Auth via email OTP and private registration allowlist. Existing TOTP factors are enforced server-side and in data access. Settings no longer offer TOTP enrollment. Per-user RLS, same-owner relations and explicit recent authentication for sensitive operations.
 - Source records, normalized observations and derived snapshots are distinct. Keep source IDs, units, provenance and observed/local/imported/known-at times. No implicit zero/no for missing data.
 - Daily energy 1–5, optional notes, flexible typed factors, symptom severity where supplied, illness/injury episodes, sleep annotations. Backfill any past date; day vs night-to semantics, edit history, concurrency control, receipts and undo.
 - Favorite and one-off places, versioned coordinates, dated stays, separate daytime and sleeping locations. Never assume a historical location or expose private place names to weather APIs.

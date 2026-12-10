@@ -36,7 +36,7 @@ for (const mobile of [false, true]) test(`optional demographics persist, clear a
   await page.goto("/settings");
   const profileSettings = page.getByRole("button", { name: "Profil og utseende", exact: true });
   await profileSettings.click();
-  const birth = page.getByLabel("Fødselsdato", { exact: false }), sex = page.getByRole("combobox", { name: /Biologisk kjønn/ }), save = page.getByRole("button", { name: "Lagre profil", exact: true });
+  const birth = page.getByLabel("Fødselsdato", { exact: false }), sex = page.getByRole("combobox", { name: /^Kjønn/ }), save = page.getByRole("button", { name: "Lagre profil", exact: true });
   async function saveProfile() {
     const response = page.waitForResponse(response => new URL(response.url()).pathname === "/api/profile" && response.request().method() === "PATCH");
     await save.click(); expect((await response).status()).toBe(200); await expect(save).toBeEnabled();

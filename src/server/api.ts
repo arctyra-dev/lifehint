@@ -82,7 +82,7 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
     const input=z.object({email:z.string().email(),token:z.string().regex(/^\d{6,10}$/)}).strict().parse(await body(request));const client=await createAuthClient();const {error}=await client.auth.verifyOtp({...input,type:"email"});if(error)throw new HttpError(400,"INVALID_CODE","Koden stemmer ikke eller har utløpt. Sjekk den nyeste e-posten, eller be om en ny kode.");return ok(await sessionView(await requireSession({allowMfaPending:true}),url.hostname));
   }
   if(route==="auth/logout"&&method==="POST"){const client=await createAuthClient();await client.auth.signOut();return ok({signedOut:true});}
-  const session=await requireSession({allowMfaPending:route.startsWith("auth/mfa/")});const userId=session.user.id;const timeZone=session.profile.timeZone;
+  const session=await requireSession({allowMfaPending:route==="auth/mfa/verify"});const userId=session.user.id;const timeZone=session.profile.timeZone;
   if (path[0] === "agent-tools") {
     const actor = browserAgentActor(request, session);
     if (route === "agent-tools/connect" && method === "POST") return ok(await connectAgent(actor));
@@ -125,7 +125,6 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(path[0]==="workout-templates"&&path.length===2&&method==="PATCH")return ok(await archiveWorkoutTemplate(userId,uuid.parse(path[1]),workoutArchiveSchema.parse(await body(request))));
   if(path[0]==="activities"&&path.length===3&&path[2]==="workout"&&method==="PUT")return ok(await setActivityWorkout(userId,uuid.parse(path[1]),activityWorkoutInputSchema.parse(await body(request))));
   if(path[0]==="activities"&&path.length===3&&path[2]==="workout"&&method==="GET")return ok(await getActivityWorkout(userId,uuid.parse(path[1])));
-  if(route==="auth/mfa/enroll"&&method==="POST"){requireRecentIdentity(session);const {data,error}=await session.supabase.auth.mfa.enroll({factorType:"totp",friendlyName:"LifeHint"});if(error)throw new HttpError(400,"MFA_ENROLL_FAILED","Kunne ikke starte oppsettet av autentiseringsappen. Prøv igjen.");return ok({id:data.id,qrCode:data.totp.qr_code,secret:data.totp.secret});}
   if(route==="auth/mfa/verify"&&method==="POST"){const input=z.object({factorId:uuid,code:z.string().regex(/^\d{6}$/)}).strict().parse(await body(request));const {error}=await session.supabase.auth.mfa.challengeAndVerify(input);if(error)throw new HttpError(400,"MFA_INVALID_CODE","Koden stemmer ikke. Skriv inn en ny kode fra autentiseringsappen.");return ok({verified:true});}
   if(route==="dashboard"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDashboard(session.profile,date));}
   if(route==="day-context"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDayContext(userId,date));}

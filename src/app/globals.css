@@ -114,7 +114,7 @@
 .nav-link { display: flex; align-items: center; gap: 13px; padding: 12px 14px; border-radius: 9px; color: var(--muted-foreground); font-weight: 500; }
 .nav-link svg { width: 21px; height: 21px; stroke-width: 1.7; }
 .nav-active,
-.health-subnav a[aria-current],
+.sidebar-subnav a[aria-current],
 [data-slot="button"][aria-current="page"],
 [data-slot="tabs-list"]:not([data-variant="line"]) [data-slot="tabs-trigger"][data-state="active"] {
   background: var(--accent) var(--selection-gradient);
@@ -287,10 +287,10 @@ body { background-image: var(--canvas-gradient); background-repeat: no-repeat; }
 
 /* Health profile: nested destinations and separate, readable record cards. */
 .sidebar { overflow-y: auto; overscroll-behavior: contain; }
-.sidebar > .brand,.sidebar > .nav-link,.sidebar-profile { flex-shrink: 0; }
-.health-subnav { display: grid; gap: 2px; margin: 7px 0 4px 24px; padding-left: 12px; border-left: 1px solid var(--border); }
-.health-subnav a { display: block; padding: 7px 9px; border-radius: 6px; color: var(--muted-foreground); font-size: .8125rem; line-height: 1.4; overflow-wrap: anywhere; }
-.health-subnav a:hover { color: var(--foreground); background: var(--muted); }
+.sidebar > .brand,.desktop-nav,.sidebar-profile { flex-shrink: 0; }
+.sidebar-subnav { display: grid; gap: 2px; margin: 7px 0 4px 24px; padding-left: 12px; border-left: 1px solid var(--border); }
+.sidebar-subnav a { display: block; padding: 7px 9px; border-radius: 6px; color: var(--muted-foreground); font-size: .8125rem; line-height: 1.4; overflow-wrap: anywhere; }
+.sidebar-subnav a:hover { color: var(--foreground); background: var(--muted); }
 .health-section { min-width: 0; scroll-margin-top: 24px; }
 .health-section-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-block: 8px 18px; }
 .health-section-heading h3 { font-weight: 600; }

@@ -124,3 +124,13 @@ The own OpenAI key is securely configured locally. Live Norwegian technical-text
 
 - [x] Klargjorde innlogging med e-postkode for to forhåndsopprettede profiler og Resend via Supabase SMTP. [Publiseringsplan og verifikasjon](2026-12-09-lifehint-private-publishing.md).
 - [ ] Verifiser skyinnlogging, dataisolasjon og Edge-køarbeideren på det dedikerte publiseringsoppsettet.
+
+## Innstillinger, 2026-12-10
+
+- [x] La til fem direktelenker under Innstillinger i sidemenyen på skrivebord. Ga «LifeHint som app» en egen seksjon og forkortet tekstene for installering og oppdatering.
+- [x] Forenklet Garmin-kortet, fjernet manuell værhenting og KI-forbruk fra innstillingene, og endret etiketten til «Kjønn». Fjernet oppsett for nye autentiseringsapper i appen.
+- [x] Verifiserte eksport av egne opplysninger, utlogging og bekreftet kontosletting fra «Dine data» mot isolert Supabase med egne syntetiske kontoer. Kontrollerte at slettingen lot den andre kontoen beholde opplysningene sine.
+- [x] Kontrollerte seksjonslenker med tastatur, Garmin-tilkoblingens ulike tilstander, appoppdatering og utseende på lyst skrivebord og mørk mobil. Verifiserte innlogging med en eksisterende autentiseringsapp mot isolert Supabase.
+- [x] Bygde produksjonsversjonen med Webpack og bekreftet at Innstillinger svarer i den lokale forhåndsvisningen på port 3008.
+- Bredere tester av dagbok og nattregistrering fikk henholdsvis en nettverksfeil ved ny innlasting og tidsavbrudd. De målrettede innstillingstestene besto.
+- [x] La «Utseende» og «Steder» i samme kortkolonne ved siden av «Min profil» på skrivebord. Kontrollerte avstanden mellom kortene ved 1254 px og leserekkefølgen ved 320 px. Alle sju nettlesertestene for innstillinger og steder besto.

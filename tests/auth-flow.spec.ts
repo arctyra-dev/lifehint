@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import postgres from "postgres";
+import { createServerClient } from "@supabase/ssr";
 import { assertTestDatabase } from "../scripts/local";
 import type { ApiResponse, DailyEntry, DayView, SessionView } from "../src/contracts";
 
@@ -102,7 +103,7 @@ async function deliveredOtp(mailbox: string, previousIds: Set<string>) {
   return code;
 }
 
-async function loginByVisibleOtp(page: Page, email: typeof fixtureEmails[number], mfaPending = false) {
+async function loginByVisibleOtp(page: Page, email: typeof fixtureEmails[number], destination: "app" | "mfa" | "fixture" = "app") {
   const mailbox = mailboxFor(email);
   const previousIds = new Set((await mailboxMessages(mailbox)).map((message) => message.id));
   await page.goto("/login");
@@ -116,8 +117,8 @@ async function loginByVisibleOtp(page: Page, email: typeof fixtureEmails[number]
   const verifiedResponse = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/auth/verify` && response.request().method() === "POST");
   await page.getByRole("button", { name: "Logg inn", exact: true }).click();
   expect((await verifiedResponse).status(), "The actual delivered OTP must verify.").toBe(200);
-  if (mfaPending) await expect(page.getByText("Bekreft innloggingen", { exact: true })).toBeVisible();
-  else await expect(page).toHaveURL(/\/today$/);
+  if (destination === "mfa") await expect(page.getByText("Bekreft innloggingen", { exact: true })).toBeVisible();
+  if (destination === "app") await expect(page).toHaveURL(/\/today$/);
 }
 
 async function fillSensitiveCode(page: Page, label: string, code: string) {
@@ -256,27 +257,28 @@ test("actual email OTP supports journal persistence, revision undo, export and l
   expect(loggedOut.status()).toBe(401);
 });
 
-test("actual TOTP enrollment gates a later email session until MFA verification", async ({ page }) => {
+test("an existing TOTP factor gates a later email session until MFA verification", async ({ page }) => {
   // Public RFC 6238 SHA-1 test vector, truncated to the six digits used by Auth.
   expect(totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 1)).toBe("287082");
-  await loginByVisibleOtp(page, "other@lifehint.test");
-  await page.goto("/me");
-  await page.getByRole("button", { name: "Personvern og sikkerhet", exact: true }).click();
-  const enrolled = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/auth/mfa/enroll`);
-  await page.getByRole("button", { name: "Sett opp autentiseringsapp", exact: true }).click();
-  expect((await enrolled).status()).toBe(200);
-  let secret = await page.getByLabel("Oppsettsnøkkel", { exact: true }).inputValue();
+  await loginByVisibleOtp(page, "other@lifehint.test", "fixture");
+  // Provision the existing factor through isolated Supabase Auth as the synthetic
+  // user. LifeHint only exposes the challenge for already-enrolled accounts.
+  const cookies = await page.context().cookies(testWebOrigin);
+  const supabase = createServerClient(target.apiUrl, target.publishableKey, {
+    cookies: { getAll: () => cookies, setAll: () => {} },
+  });
+  const { data: factor } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "Syntetisk" });
+  if (!factor) throw new Error("The isolated synthetic TOTP factor could not be created.");
+  let secret = factor.totp.secret;
   const firstCounter = Math.floor(Date.now() / 30_000);
-  let code = totp(secret, firstCounter);
-  await fillSensitiveCode(page, "Sekssifret kode", code);
-  code = "";
-  const verified = page.waitForResponse((response) => response.url() === `${testWebOrigin}/api/auth/mfa/verify`);
-  await page.getByRole("button", { name: "Bekreft og aktiver", exact: true }).click();
-  expect((await verified).status()).toBe(200);
-  await expect(page.getByText("Tofaktorbekreftelse er aktivert", { exact: true })).toBeVisible();
-  expect((await page.request.get("/api/dashboard")).status()).toBe(200);
-  await logoutByVisibleUi(page);
-  await loginByVisibleOtp(page, "other@lifehint.test", true);
+  const { error: verificationError } = await supabase.auth.mfa.challengeAndVerify({ factorId: factor.id, code: totp(secret, firstCounter) });
+  if (verificationError) throw new Error("The isolated synthetic TOTP factor could not be verified.");
+  // The browser keeps its original AAL1 cookies, so settings now require MFA.
+  // End that session through the logout route before signing in again.
+  const preChallenge = await page.request.get("/api/session");
+  expect((await preChallenge.json() as ApiResponse<SessionView>).data?.mfa?.required).toBe(true);
+  expect((await page.request.post("/api/auth/logout", { headers: { Origin: testWebOrigin } })).status()).toBe(200);
+  await loginByVisibleOtp(page, "other@lifehint.test", "mfa");
   const pendingResponse = await page.request.get("/api/session");
   const pending = await pendingResponse.json() as ApiResponse<SessionView>;
   expect(pending.data?.mfa?.required).toBe(true);
@@ -286,7 +288,7 @@ test("actual TOTP enrollment gates a later email session until MFA verification"
   expect(deniedBody.error?.code).toBe("MFA_REQUIRED");
   // Avoid reusing an already consumed time step, without logging either secret or code.
   await expect.poll(() => Math.floor(Date.now() / 30_000), { timeout: 35_000, intervals: [500] }).toBeGreaterThan(firstCounter);
-  code = totp(secret);
+  let code = totp(secret);
   secret = "";
   await fillSensitiveCode(page, "Sekssifret kode fra autentiseringsappen", code);
   code = "";
