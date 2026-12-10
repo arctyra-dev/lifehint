@@ -134,3 +134,8 @@ The own OpenAI key is securely configured locally. Live Norwegian technical-text
 - [x] Bygde produksjonsversjonen med Webpack og bekreftet at Innstillinger svarer i den lokale forhåndsvisningen på port 3008.
 - Bredere tester av dagbok og nattregistrering fikk henholdsvis en nettverksfeil ved ny innlasting og tidsavbrudd. De målrettede innstillingstestene besto.
 - [x] La «Utseende» og «Steder» i samme kortkolonne ved siden av «Min profil» på skrivebord. Kontrollerte avstanden mellom kortene ved 1254 px og leserekkefølgen ved 320 px. Alle sju nettlesertestene for innstillinger og steder besto.
+
+## Sesjonsoppstart, 2026-12-10
+
+- [x] Målte seks innloggede omlastinger av «I dag» i Stockholm før endringen. Medianen fra omlasting til begge registreringsfeltene var synlige, var 1,37 sekunder.
+- [x] Lot private sider starte med sesjonsvisningen fra den eksisterende serverkontrollen. Testet at serveren sender det avgrensede sesjonsobjektet først etter godkjent innlogging og tofaktor. Klienten henter ny sesjon ved eksplisitt oppdatering, og ved utlogging forlater den den private siden med full sidenavigering.

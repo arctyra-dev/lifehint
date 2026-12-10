@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { ThemeProvider } from "next-themes";
 import { Toaster } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -10,8 +10,21 @@ import type { SessionView } from "@/contracts";
 
 const SessionContext = createContext<{ session?: SessionView; loading: boolean; error?: string; refresh: () => void }>({ loading: true, refresh: () => {} });
 export const useSession = () => useContext(SessionContext);
+
+export function SessionProvider({ children, initialSession }: { children: ReactNode; initialSession?: SessionView }) {
+  const [refreshRequested, setRefreshRequested] = useState(false);
+  const { data, loading, error, reload } = useResource<SessionView>(initialSession && !refreshRequested ? null : "session");
+  const refresh = useCallback(() => {
+    setRefreshRequested(true);
+    reload();
+  }, [reload]);
+
+  return <SessionContext.Provider value={{ session: data ?? initialSession, loading: !initialSession && loading, error, refresh }}>
+    {children}
+  </SessionContext.Provider>;
+}
+
 export function Providers({ children }: { children: ReactNode }) {
-  const resource = useResource<SessionView>("session");
   useEffect(() => {
     const keyboard = () => { document.documentElement.dataset.keyboard = "true"; };
     const pointer = () => {
@@ -28,5 +41,5 @@ export function Providers({ children }: { children: ReactNode }) {
     document.addEventListener("pointerdown", pointer, true);
     return () => { document.removeEventListener("keydown", keyboard, true); document.removeEventListener("pointerdown", pointer, true); };
   }, []);
-  return <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange><TooltipProvider><SessionContext.Provider value={{ session: resource.data, loading: resource.loading, error: resource.error, refresh: resource.reload }}><PwaRegistration/>{children}<Toaster richColors /></SessionContext.Provider></TooltipProvider></ThemeProvider>;
+  return <ThemeProvider attribute="class" defaultTheme="system" enableSystem disableTransitionOnChange><TooltipProvider><PwaRegistration/>{children}<Toaster richColors /></TooltipProvider></ThemeProvider>;
 }
