@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import postgres from "postgres";
 import { assertTestDatabase } from "../scripts/local";
@@ -194,7 +195,7 @@ test.afterAll(async () => {
   } finally { await db?.end({ timeout: 5 }); }
 });
 
-test("recent actual OTP identity deletes all owned domains, Vault, queue and sessions while another owner survives", async ({ page }) => {
+test("Dine data exports owned data, deletes the confirmed account, and signs out another owner", async ({ page }) => {
   const victim = await createOwner("delete");
   const survivor = await createOwner("preserve");
   await populateOwner(victim);
@@ -208,10 +209,39 @@ test("recent actual OTP identity deletes all owned domains, Vault, queue and ses
   expect(active.count).toBeGreaterThan(0);
   expect((await page.request.get("/api/dashboard")).status()).toBe(200);
   await assertSyntheticOwner(victim);
-  const deletion = await page.request.delete("/api/account", { data: { confirmation: "DELETE" }, headers: { Origin: webOrigin } });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Dine data", exact: true }).click();
+  const exportResponse = page.waitForResponse((response) => response.url() === `${webOrigin}/api/export`);
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Eksporter mine data", exact: true }).click();
+  const exported = await exportResponse;
+  expect(exported.status()).toBe(200);
+  expect(exported.headers()["cache-control"]).toContain("no-store");
+  const download = await downloaded;
+  try {
+    expect(download.suggestedFilename()).toBe("lifehint-eksport.json");
+    const data = JSON.parse(await readFile(await download.path(), "utf8")) as {
+      format?: string;
+      daily_entries?: { user_id: string }[];
+    };
+    expect(data.format).toBe("lifehint-private-export-v1");
+    expect(data.daily_entries?.length).toBeGreaterThan(0);
+    expect(data.daily_entries?.every((entry) => entry.user_id === victim.id)).toBe(true);
+  } finally {
+    await download.delete();
+  }
+  await page.getByRole("button", { name: "Slett konto", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  const confirm = dialog.getByRole("button", { name: "Slett kontoen permanent", exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel("Skriv DELETE for å bekrefte").fill("DELETE");
+  const deleted = page.waitForResponse((response) => response.url() === `${webOrigin}/api/account` && response.request().method() === "DELETE");
+  await confirm.click();
+  const deletion = await deleted;
   expect(deletion.status()).toBe(200);
   const result = await deletion.json() as { data?: { deleted?: boolean } };
   expect(result.data?.deleted).toBe(true);
+  await expect(page).toHaveURL(/\/login$/);
   expect((await page.request.get("/api/dashboard")).status()).toBe(401);
   const victimAfter = await ownerSnapshot(victim);
   expect(Object.values(victimAfter).every((table) => table.count === 0), "All public/private victim domains must be empty.").toBe(true);
@@ -232,4 +262,13 @@ test("recent actual OTP identity deletes all owned domains, Vault, queue and ses
   const [survivorQueue] = await db!`select count(*)::int as count from pgmq.q_lifehint_jobs where msg_id=${survivor.messageId!}`;
   expect(survivorVault.count).toBe(1);
   expect(survivorQueue.count).toBe(1);
+
+  await loginWithRealOtp(page, survivor);
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Dine data", exact: true }).click();
+  const logout = page.waitForResponse((response) => response.url() === `${webOrigin}/api/auth/logout` && response.request().method() === "POST");
+  await page.getByRole("button", { name: "Logg ut", exact: true }).click();
+  expect((await logout).status()).toBe(200);
+  await expect(page).toHaveURL(/\/login$/);
+  expect((await page.request.get("/api/dashboard")).status()).toBe(401);
 });

@@ -44,7 +44,7 @@ export function ProfileForm({ profile }: { profile: UserProfile }) {
       <FieldDescription id="birth-date-description">{age === null ? "Alder: Ikke oppgitt" : `Alder: ${age} år`}</FieldDescription>
       {birthDate && <Button type="button" variant="ghost" size="sm" disabled={pending} onClick={() => { setBirthDate(""); setError(""); }}>Fjern fødselsdato</Button>}
     </Field>
-    <Field><FieldLabel htmlFor="biological-sex">Biologisk kjønn <span className="subtle">(valgfritt)</span></FieldLabel>
+    <Field><FieldLabel htmlFor="biological-sex">Kjønn <span className="subtle">(valgfritt)</span></FieldLabel>
       <Select value={biologicalSex ?? "unanswered"} disabled={pending} onValueChange={value => setBiologicalSex(value === "unanswered" ? null : value as BiologicalSex)}>
         <SelectTrigger id="biological-sex" className="w-full"><SelectValue placeholder="Ikke oppgitt"/></SelectTrigger>
         <SelectContent><SelectItem value="unanswered">Ikke oppgitt</SelectItem><SelectItem value="female">Kvinne</SelectItem><SelectItem value="male">Mann</SelectItem></SelectContent>

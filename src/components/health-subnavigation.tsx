@@ -10,7 +10,7 @@ export function HealthSubnavigation() {
   const params = useSearchParams();
   const path=usePathname();
   const selected = getHealthSection(params.get("section"));
-  return <ul className="health-subnav" data-slot="sidebar-menu-sub" aria-label="Helseprofilens seksjoner">
+  return <ul className="sidebar-subnav" data-slot="sidebar-menu-sub" aria-label="Helseprofilens seksjoner">
     {healthSections.map(section => <li key={section.id} data-slot="sidebar-menu-sub-item">
       <Link href={healthSectionHref(section.id)} scroll={false} data-slot="sidebar-menu-sub-button" aria-current={path==='/health'&&selected.tab === section.tab ? "location" : undefined} onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || selected.id !== section.id) return;

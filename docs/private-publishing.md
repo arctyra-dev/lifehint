@@ -1,6 +1,6 @@
 # Privat publisering på lifehint.thr.dev
 
-LifeHint bruker Vercel til webappen, et eget Supabase-prosjekt til Auth og data, og Resend til å sende engangskoder. De to brukerne opprettes administrativt og får hver sin profil. Engangskoden er tilstrekkelig ved oppstart. En bruker som senere aktiverer autentiseringsapp, må fortsatt fullføre tofaktor.
+LifeHint bruker Vercel til webappen, et eget Supabase-prosjekt til Auth og data, og Resend til å sende engangskoder. De to brukerne opprettes administrativt og får hver sin profil. Brukere med en aktiv autentiseringsapp må også bekrefte innloggingen med den.
 
 ## Supabase og Resend
 

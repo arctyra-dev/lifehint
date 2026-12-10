@@ -9,7 +9,7 @@ afterEach(() => vi.useRealTimers());
 describe("optional profile settings rendering", () => {
   it("shows unanswered optional fields and no invented age", () => {
     const html = renderToStaticMarkup(createElement(ProfileForm, { profile }));
-    expect(html).toContain("Fødselsdato"); expect(html).toContain("Biologisk kjønn");
+    expect(html).toContain("Fødselsdato"); expect(html).toContain("Kjønn");
     expect(html).toContain("Ikke oppgitt"); expect(html).toContain('type="date"');
     expect(html).toContain('Standard soveforhold');
     expect(html).not.toContain('type="date" required'); expect(html).not.toContain("0 år");

@@ -11,6 +11,7 @@ import { useSession } from "@/components/providers";
 import { ErrorState, Loading } from "@/components/common";
 import { NavigationGuard } from "@/components/navigation-guard";
 import { HealthSubnavigation } from "@/components/health-subnavigation";
+import { SettingsSubnavigation } from "@/components/settings-subnavigation";
 import {TrainingSubnavigation,TrainingMobileMenu} from "@/components/training-subnavigation";
 import {useResource} from "@/hooks/use-resource";
 import type {WorkoutProgram,WorkoutTemplateSummary} from "@/domain/workouts";
@@ -54,8 +55,11 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
           {href === "/training" && trainingEnabled && <TrainingSubnavigation {...trainingMenu}/>}
           {href === "/health" && isCurrent(href) && <Suspense fallback={null}><HealthSubnavigation/></Suspense>}
         </div>)}
+        <div className="mt-5">
+          <Link href="/settings" className={cn("nav-link relative", settingsActive && "nav-active")} aria-current={settingsActive ? "page" : undefined}><Settings aria-hidden="true"/>Innstillinger<NavigationPending label="Innstillinger"/></Link>
+          {settingsActive && <SettingsSubnavigation/>}
+        </div>
       </nav>
-      <Link href="/settings" className={cn("nav-link relative", settingsActive && "nav-active")} aria-current={settingsActive ? "page" : undefined}><Settings aria-hidden="true"/>Innstillinger<NavigationPending label="Innstillinger"/></Link>
       <div className="sidebar-profile">
         <Avatar aria-hidden="true"><AvatarFallback>{(session.profile?.displayName || "LH").slice(0, 2).toUpperCase()}</AvatarFallback></Avatar>
         <strong>{session.profile?.displayName || "Din profil"}</strong>

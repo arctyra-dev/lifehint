@@ -419,7 +419,7 @@ test("health cards and navigation remain readable across mobile, desktop and the
       const card = page.getByRole("article", { name: "Syntetisk opplysning med en lengre overskrift for layoutkontroll", exact: true });
       await expect(card).toBeVisible();
       await expect(card.getByText("Kilde og historikk", { exact: true })).toHaveCount(0);
-      const bounds = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, overflow: [...document.querySelectorAll('.clinical-card, .clinical-card button, .health-content [role="tablist"], .health-subnav a')].filter(element => { const rect = element.getBoundingClientRect(); return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1); }).length }));
+      const bounds = await page.evaluate(() => ({ width: innerWidth, scroll: document.documentElement.scrollWidth, overflow: [...document.querySelectorAll('.clinical-card, .clinical-card button, .health-content [role="tablist"], .sidebar-subnav a')].filter(element => { const rect = element.getBoundingClientRect(); return rect.width > 0 && (rect.left < -1 || rect.right > innerWidth + 1); }).length }));
       expect(bounds.scroll).toBeLessThanOrEqual(bounds.width); expect(bounds.overflow).toBe(0);
       await page.screenshot({ path: `.local/health-ui-refinement/health-${width}-${theme}.png`, fullPage: false });
       if (width === 1440) {

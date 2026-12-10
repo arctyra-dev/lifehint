@@ -9,7 +9,6 @@ interface InstallPrompt extends Event {
 interface PwaState {
   install: "checking" | "unavailable" | "available" | "accepted" | "dismissed" | "installed";
   ios: boolean;
-  standalone: boolean;
   installing: boolean;
   worker: "checking" | "active" | "installing" | "unavailable" | "error";
   update: "idle" | "waiting" | "activating" | "ready";
@@ -17,7 +16,7 @@ interface PwaState {
   installMessage: string;
   updateMessage: string;
 }
-const initial: PwaState = { install: "checking", ios: false, standalone: false, installing: false, worker: "checking", update: "idle", checkingUpdate: false, installMessage: "", updateMessage: "" };
+const initial: PwaState = { install: "checking", ios: false, installing: false, worker: "checking", update: "idle", checkingUpdate: false, installMessage: "", updateMessage: "" };
 let state = initial;
 let prompt: InstallPrompt | null = null;
 let registration: ServiceWorkerRegistration | null = null;
@@ -37,8 +36,8 @@ export async function installPwa() {
   try {
     await invitation.prompt();
     const choice = await invitation.userChoice;
-    if (state.install !== "installed") publish({ install: choice.outcome === "accepted" ? "accepted" : "dismissed", installMessage: choice.outcome === "accepted" ? "Installasjonen er startet. Følg nettleserens dialog." : "Installasjonen ble avbrutt. Du kan fortsette i nettleseren." });
-  } catch { publish({ install: "unavailable", installMessage: "Nettleseren kunne ikke åpne installasjonen. Bruk nettlesermenyen eller prøv igjen senere." }); }
+    if (state.install !== "installed") publish({ install: choice.outcome === "accepted" ? "accepted" : "dismissed", installMessage: choice.outcome === "accepted" ? "Installasjonen er i gang." : "Installasjonen ble avbrutt." });
+  } catch { publish({ install: "unavailable", installMessage: "Kunne ikke starte installeringen. Prøv igjen senere." }); }
   finally { publish({ installing: false }); }
 }
 
@@ -47,17 +46,17 @@ export async function checkPwaUpdate() {
   publish({ checkingUpdate: true, updateMessage: "Ser etter oppdateringer …" });
   try {
     await registration.update();
-    if (registration.waiting) publish({ update: "waiting", updateMessage: "En oppdatering er klar. Du kan aktivere den uten å laste siden på nytt." });
+    if (registration.waiting) publish({ update: "waiting", updateMessage: "En oppdatering er klar." });
     else if (registration.installing) publish({ updateMessage: "En oppdatering lastes ned." });
-    else if (state.update !== "ready") publish({ updateMessage: "Ingen ny versjon ble funnet nå." });
-  } catch { publish({ updateMessage: "Kunne ikke se etter oppdateringer. Kontroller nettforbindelsen og prøv igjen." }); }
+    else if (state.update !== "ready") publish({ updateMessage: "Du har nyeste versjon." });
+  } catch { publish({ updateMessage: "Kunne ikke se etter oppdateringer. Sjekk nettet og prøv igjen." }); }
   finally { publish({ checkingUpdate: false }); }
 }
 
 export function activatePwaUpdate() {
   const waiting = registration?.waiting;
   if (!waiting) { publish({ update: "idle", updateMessage: "Oppdateringen venter ikke lenger. Se etter oppdateringer igjen." }); return; }
-  publish({ update: "activating", updateMessage: "Aktiverer oppdateringen. Siden lastes ikke på nytt automatisk." });
+  publish({ update: "activating", updateMessage: "Aktiverer oppdateringen …" });
   try { waiting.postMessage({ type: "ACTIVATE_UPDATE" }); }
   catch { publish({ update: "waiting", updateMessage: "Oppdateringen kunne ikke aktiveres. Prøv igjen eller se etter oppdateringer på nytt." }); }
 }
@@ -72,22 +71,22 @@ export function PwaRegistration() {
     const display = window.matchMedia("(display-mode: standalone)");
     const updateDisplay = () => {
       const standalone = display.matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
-      publish({ standalone, ...(standalone ? { install: "installed" as const } : {}) });
+      if (standalone) publish({ install: "installed", installMessage: "" });
     };
     const invitation = (event: Event) => { event.preventDefault(); prompt = event as InstallPrompt; publish({ install: "available", installMessage: "" }); };
-    const installed = () => { prompt = null; publish({ install: "installed", installing: false, installMessage: "LifeHint er installert." }); updateDisplay(); };
+    const installed = () => { prompt = null; publish({ install: "installed", installing: false, installMessage: "" }); updateDisplay(); };
     publish({ install: "unavailable", ios: /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) });
     updateDisplay();
     window.addEventListener("beforeinstallprompt", invitation);
     window.addEventListener("appinstalled", installed);
     display.addEventListener("change", updateDisplay);
     cleanups.push(() => { window.removeEventListener("beforeinstallprompt", invitation); window.removeEventListener("appinstalled", installed); display.removeEventListener("change", updateDisplay); });
-    if (!("serviceWorker" in navigator) || !window.isSecureContext) publish({ worker: "unavailable", updateMessage: "Appoppdateringer er ikke tilgjengelige i denne nettleserkonteksten. Bruk LifeHint i nettleseren." });
+    if (!("serviceWorker" in navigator) || !window.isSecureContext) publish({ worker: "unavailable", updateMessage: "Du kan bruke LifeHint her. Appoppdateringer er utilgjengelige i denne nettleseren." });
     else {
       const changed = () => {
         const updated = hadController || state.update === "activating";
         hadController = !!navigator.serviceWorker.controller;
-        publish({ worker: "active", ...(updated ? { update: "ready" as const, updateMessage: "Oppdateringen er aktivert. Last siden på nytt når alle opplysninger er lagret." } : {}) });
+        publish({ worker: "active", ...(updated ? { update: "ready" as const, updateMessage: "Lagre det du jobber med. Last siden på nytt for å bruke oppdateringen." } : {}) });
       };
       navigator.serviceWorker.addEventListener("controllerchange", changed);
       cleanups.push(() => navigator.serviceWorker.removeEventListener("controllerchange", changed));
@@ -95,7 +94,7 @@ export function PwaRegistration() {
         if (disposed) return;
         registration = registered;
         const inspect = () => {
-          if (registered.waiting) publish({ worker: "active", update: "waiting", updateMessage: "En oppdatering er klar. Du kan aktivere den uten å laste siden på nytt." });
+          if (registered.waiting) publish({ worker: "active", update: "waiting", updateMessage: "En oppdatering er klar." });
           else if (registered.installing) publish({ worker: "installing" });
           else publish({ worker: "active" });
         };
@@ -110,7 +109,7 @@ export function PwaRegistration() {
         registered.addEventListener("updatefound", trackInstalling);
         cleanups.push(() => registered.removeEventListener("updatefound", trackInstalling));
         trackInstalling();
-      }).catch(() => { if (!disposed) publish({ worker: "error", updateMessage: "Appstøtten kunne ikke registreres. Journalskjemaene kan fortsatt brukes med nettforbindelse." }); });
+      }).catch(() => { if (!disposed) publish({ worker: "error", updateMessage: "Kunne ikke klargjøre appoppdateringer. Du kan fortsatt bruke LifeHint her." }); });
     }
     return () => { disposed = true; cleanups.forEach((cleanup) => cleanup()); };
   }, []);
