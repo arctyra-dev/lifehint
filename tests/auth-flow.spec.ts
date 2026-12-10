@@ -20,6 +20,7 @@ interface FixtureIdentity { id: string; email: string }
 const fixtureEmails = ["demo@lifehint.test", "other@lifehint.test"] as const;
 const testWebOrigin = "http://localhost:3018";
 const testMailOrigin = "http://127.0.0.1:55334";
+const hostedAuth = process.env.LIFEHINT_TEST_HOSTED_AUTH === "1";
 let target: TestTarget;
 let database: ReturnType<typeof postgres> | undefined;
 let identities: FixtureIdentity[] = [];
@@ -127,7 +128,9 @@ async function fillSensitiveCode(page: Page, label: string, code: string) {
 }
 
 async function logoutByVisibleUi(page: Page) {
+  const profile = page.waitForResponse(response => response.url() === `${testWebOrigin}/api/profile` && response.request().method() === "GET");
   await page.goto("/me");
+  expect((await profile).status()).toBe(200);
   await page.getByRole("button", { name: "Dine data", exact: true }).click();
   const response = page.waitForResponse((item) => item.url() === `${testWebOrigin}/api/auth/logout` && item.request().method() === "POST");
   await page.getByRole("button", { name: "Logg ut", exact: true }).click();
@@ -168,6 +171,33 @@ test("anonymous access is restricted and public Supabase signup stays disabled",
   expect([400, 403, 422]).toContain(signup.status);
   const result = await signup.json() as { code?: string; error_code?: string };
   expect(result.error_code ?? result.code).toBe("signup_disabled");
+});
+
+test("hosted Today reuses its verified session until logout", async ({ page }) => {
+  test.skip(!hostedAuth, "Requires the isolated hosted-auth test mode.");
+  await loginByVisibleOtp(page, "demo@lifehint.test");
+  const dayNote = page.locator("#day").getByLabel("Kort notat", { exact: true });
+  const nightNote = page.locator("#night").getByLabel("Kort notat", { exact: true });
+  await expect(dayNote).toBeVisible();
+  let sessionRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/session") sessionRequests++;
+  });
+
+  const document = await page.reload();
+  expect(document?.headers()["cache-control"]).toContain("no-store");
+  await expect(dayNote).toBeVisible();
+  await expect(nightNote).toBeVisible();
+  expect(sessionRequests).toBe(0);
+
+  const loginDocument = page.waitForResponse(response =>
+    response.request().resourceType() === "document" && new URL(response.url()).pathname === "/login");
+  await logoutByVisibleUi(page);
+  expect((await loginDocument).status()).toBe(200);
+  expect((await page.request.get("/api/dashboard")).status()).toBe(401);
+  await page.goto("/today");
+  await expect(page).toHaveURL(/\/login$/);
+  await expect(dayNote).toHaveCount(0);
 });
 
 test("actual email OTP supports journal persistence, revision undo, export and logout", async ({ page }) => {
@@ -264,7 +294,9 @@ test("an existing TOTP factor gates a later email session until MFA verification
   // Provision the existing factor through isolated Supabase Auth as the synthetic
   // user. LifeHint only exposes the challenge for already-enrolled accounts.
   const cookies = await page.context().cookies(testWebOrigin);
-  const supabase = createServerClient(target.apiUrl, target.publishableKey, {
+  const authUrl = new URL(target.apiUrl);
+  if (hostedAuth) authUrl.hostname = "localhost.";
+  const supabase = createServerClient(authUrl.origin, target.publishableKey, {
     cookies: { getAll: () => cookies, setAll: () => {} },
   });
   const { data: factor } = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "Syntetisk" });

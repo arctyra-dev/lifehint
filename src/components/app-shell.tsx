@@ -1,13 +1,14 @@
 "use client";
 
 import Link, { useLinkStatus } from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
 import { Suspense, useEffect, type ReactNode } from "react";
 import { CalendarDays, ChartNoAxesCombined, House, HeartPulse, Dumbbell, Settings, LoaderCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { useSession } from "@/components/providers";
+import { SessionProvider, useSession } from "@/components/providers";
+import type { SessionView } from "@/contracts";
 import { ErrorState, Loading } from "@/components/common";
 import { NavigationGuard } from "@/components/navigation-guard";
 import { HealthSubnavigation } from "@/components/health-subnavigation";
@@ -24,9 +25,14 @@ function NavigationPending({ label }: { label: string }) {
   const { pending } = useLinkStatus();
   return pending ? <span role="status" className="absolute right-1 top-1"><LoaderCircle aria-hidden="true" className="size-3 animate-spin motion-reduce:animate-none"/><span className="sr-only">Åpner {label} …</span></span> : null;
 }
-export function AppShell({ children }: { children: ReactNode }) { return <><NavigationGuard/><AuthenticatedShell>{children}</AuthenticatedShell></>; }
+export function AppShell({ children, initialSession }: { children: ReactNode; initialSession?: SessionView }) {
+  return <SessionProvider key={initialSession?.user?.id} initialSession={initialSession}>
+    <NavigationGuard/>
+    <AuthenticatedShell>{children}</AuthenticatedShell>
+  </SessionProvider>;
+}
 function AuthenticatedShell({ children }: { children: ReactNode }) {
-  const path = usePathname(); const router = useRouter(); const { session, loading, error, refresh } = useSession();
+  const path = usePathname(); const { session, loading, error, refresh } = useSession();
   const trainingEnabled=(path==='/training'||path.startsWith('/training/'))&&!!session?.user&&!session.mfa?.required;
   const trainingPrograms=useResource<{programs:WorkoutProgram[]}>(trainingEnabled?'workout-programs':null);
   const trainingTemplates=useResource<{templates:WorkoutTemplateSummary[]}>(trainingEnabled?'workout-templates':null);
@@ -39,7 +45,10 @@ function AuthenticatedShell({ children }: { children: ReactNode }) {
     return ()=>{window.removeEventListener('lifehint:training-changed',refreshTraining);window.removeEventListener('lifehint:agent-training-changed',refreshTraining);};
   },[path,trainingEnabled,reloadPrograms,reloadTemplates]);
   const trainingMenu={path,programs:trainingPrograms.data?.programs??[],templates:trainingTemplates.data?.templates??[],loading:trainingPrograms.loading||trainingTemplates.loading,error:trainingPrograms.error??trainingTemplates.error,retry:()=>{reloadPrograms();reloadTemplates();}};
-  useEffect(() => { if (!loading && !error && (!session?.user || session.mfa?.required)) router.replace("/login"); }, [loading, error, session, router]);
+  useEffect(() => {
+    // Discard the private layout and its server-provided data on session loss.
+    if (!loading && !error && (!session?.user || session.mfa?.required)) window.location.replace("/login");
+  }, [loading, error, session]);
   if (loading) return <main className="auth-loading"><Loading/></main>;
   if (error) return <main className="auth-loading"><ErrorState message={error} retry={refresh}/></main>;
   if (!session?.user || session.mfa?.required) return <main className="auth-loading"><Loading/></main>;
