@@ -45,7 +45,7 @@ export function requireRecentIdentity(session:AuthenticatedSession,now=Date.now(
   if(!methods?.some(item=>["otp","totp","mfa/totp"].includes(item.method) && item.timestamp*1000<=now+30000 && now-item.timestamp*1000<=10*60*1000)) throw new HttpError(403,"RECENT_AUTH_REQUIRED","Bekreft identiteten på nytt med en ny kode.");
 }
 export function webMcpAvailable(hostname: string) {
-  return isLoopbackHostname(hostname);
+  return isLoopbackHostname(hostname) || hostname.toLowerCase() === "lifehint.thr.dev";
 }
 export async function sessionView(session:AuthenticatedSession|null, hostname = ""):Promise<SessionView> {
   const capabilities={openai:Boolean(process.env.OPENAI_API_KEY),garmin:false,frost:Boolean(process.env.FROST_CLIENT_ID)};

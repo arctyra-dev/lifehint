@@ -23,7 +23,7 @@ export interface BrowserActor { userId: string; sessionId: string; timeZone: str
 const agentSource: SourceRef = { provider: "manual", label: "Registrert via WebMCP" };
 export function browserAgentActor(request: Request, session: AuthenticatedSession): BrowserActor {
   if (!webMcpAvailable(new URL(request.url).hostname)) {
-    throw new HttpError(404, "NOT_FOUND", "Agenttilgang er bare tilgjengelig i den lokale appen.");
+    throw new HttpError(404, "NOT_FOUND", "Agenttilgang er ikke tilgjengelig på dette domenet.");
   }
   if (request.method !== "GET" && request.headers.get("origin") !== new URL(request.url).origin) {
     throw new HttpError(403, "ORIGIN_REJECTED", "Forespørselen ble avvist.");

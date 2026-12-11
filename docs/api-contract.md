@@ -42,9 +42,9 @@ JSON /api routes return {data:T} or {error:{code,message,details?}}; export and 
 | export | GET (recent identity) | private downloadable JSON (not envelope) |
 | account | DELETE {confirmation:DELETE} (recent identity) | {deleted:true} |
 
-## Lokal WebMCP-pilot
+## WebMCP i nettleseren
 
-LifeHint registrerer WebMCP-verktøy automatisk etter innlogging når appen åpnes lokalt i en kompatibel nettleser. Listen omfatter lesing og tilgjengelige endringer i Dagbok, Trening og Helse. Nettleseren fornyer fullmakten i bakgrunnen. Kall krever appens vanlige autentisering, gjeldende MFA og en aktiv fullmakt for samme bruker og innloggingsøkt. Svar bruker `Cache-Control: private, no-store`.
+LifeHint registrerer WebMCP-verktøy automatisk etter innlogging på `https://lifehint.thr.dev` og ved lokal utvikling i en kompatibel nettleser. Listen omfatter lesing og tilgjengelige endringer i Dagbok, Trening og Helse. Nettleseren fornyer fullmakten i bakgrunnen. Kall krever appens vanlige autentisering, gjeldende MFA og en aktiv fullmakt for samme bruker og innloggingsøkt. POST-kall krever samme opprinnelse, og svar bruker `Cache-Control: private, no-store`.
 
 | Rute | Metode og innhold | Resultat |
 | --- | --- | --- |
