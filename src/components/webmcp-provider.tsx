@@ -13,10 +13,13 @@ interface BrowserModelContext {
   registerTool(tool: BrowserTool, options: { signal: AbortSignal }): Promise<void> | void;
 }
 function modelContext() {
-  return (document as Document & { modelContext?: BrowserModelContext }).modelContext;
+  const documentContext = (document as Document & { modelContext?: BrowserModelContext }).modelContext;
+  if (typeof documentContext?.registerTool === "function") return documentContext;
+  const navigatorContext = (navigator as Navigator & { modelContext?: BrowserModelContext }).modelContext;
+  if (typeof navigatorContext?.registerTool === "function") return navigatorContext;
 }
 const subscribe = () => () => {};
-const webMcpSupported = () => window.isSecureContext && typeof modelContext()?.registerTool === "function";
+const webMcpSupported = () => window.isSecureContext && Boolean(modelContext());
 
 const AgentActivityContext = createContext<number | null>(null);
 export const useAgentActivityVersion = () => useContext(AgentActivityContext);
@@ -95,7 +98,7 @@ export function WebMcpProvider({ children }: { children: ReactNode }) {
     };
     const hide = () => forget();
     window.addEventListener("pagehide", hide);
-    void Promise.all(grant.tools.map(async ({ name, description, inputSchema, readOnly, domain }) => {
+    void Promise.allSettled(grant.tools.map(async ({ name, description, inputSchema, readOnly, domain }) => {
       await context.registerTool({
         name, description, inputSchema,
         annotations: { readOnlyHint: readOnly, untrustedContentHint: true },
@@ -132,11 +135,8 @@ export function WebMcpProvider({ children }: { children: ReactNode }) {
           }
         },
       }, { signal: controller.signal });
-    })).catch(() => {
-      if (!controller.signal.aborted) {
-        controller.abort();
-        setGrant(current => current?.id === grant.id ? null : current);
-      }
+    })).then(results => {
+      if (!controller.signal.aborted && results.length && results.every(result => result.status === "rejected")) forget();
     });
     return () => {
       controller.abort();

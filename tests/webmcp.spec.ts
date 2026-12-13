@@ -249,6 +249,52 @@ test("remembers approved factor mappings with account, period and revision isola
 });
 
 test.describe("native WebMCP", () => {
+  test("registers tools in a navigator-only WebMCP browser", async ({ page }) => {
+    await page.addInitScript(() => {
+      const nativeContext = (document as Document & { modelContext: TestModelContext }).modelContext;
+      Object.defineProperty(navigator, "modelContext", { value: nativeContext });
+      Object.defineProperty(document, "modelContext", { value: undefined });
+    });
+    await login(page, 0);
+    const connectStatuses: number[] = [];
+    page.on("response", response => {
+      if (new URL(response.url()).pathname === "/api/agent-tools/connect") connectStatuses.push(response.status());
+    });
+    await page.goto("/today");
+
+    await expect.poll(async () => ({
+      grantReady: connectStatuses.includes(200),
+      names: await page.evaluate(async () => {
+        const context = (navigator as Navigator & { modelContext: TestModelContext }).modelContext;
+        return (await context.getTools()).map(tool => tool.name).sort();
+      }),
+    }), { timeout: 6000 }).toEqual({ grantReady: true, names: toolNames });
+  });
+
+  test("keeps healthy tools when one browser registration fails", async ({ page }) => {
+    const rejectedTool = "create_workout";
+    await page.addInitScript(({ rejectedTool }) => {
+      const { modelContext } = document as Document & {
+        modelContext: TestModelContext & { registerTool(tool: { name: string }, options: { signal: AbortSignal }): unknown };
+      };
+      Object.defineProperty(document, "modelContext", { value: {
+        getTools: modelContext.getTools.bind(modelContext),
+        async registerTool(tool: { name: string }, options: { signal: AbortSignal }) {
+          if (tool.name === rejectedTool) throw new DOMException("Synthetic tool rejection", "NotSupportedError");
+          await modelContext.registerTool(tool, options);
+        },
+      } });
+    }, { rejectedTool });
+    await login(page, 0);
+    const connected = page.waitForResponse(response => new URL(response.url()).pathname === "/api/agent-tools/connect");
+    await page.goto("/training");
+    expect((await connected).status()).toBe(200);
+    await expect.poll(() => names(page), { timeout: 6000 }).toEqual(toolNames.filter(name => name !== rejectedTool));
+
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide")));
+    await expect.poll(() => names(page)).toEqual([]);
+  });
+
   test("discovers tools, reads measurements, writes and undoes a synthetic journal entry", async ({ page, browser }) => {
     test.info().annotations.push({ type: "Chromium", description: browser.version() });
     await page.goto("/login");
