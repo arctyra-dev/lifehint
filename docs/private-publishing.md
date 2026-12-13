@@ -26,6 +26,12 @@ on conflict (user_id) do nothing;
 4. Test på det publiserte oppsettet at en direkte forespørsel til en privat side krever innlogging, at begge testbrukere får innloggingskode, og at hver konto bare kan lese og endre egne data. Test Garmin-tilkobling og synkronisering fra hver konto før ordinær bruk.
 5. Legg `lifehint.thr.dev` til Vercel-prosjektet. Bruk CNAME-målet Vercel oppgir for prosjektet, og legg inn posten som **DNS only** i Cloudflare. Bekreft domenet og HTTPS i Vercel. Bruk et separat testprosjekt til forhåndsvisninger.
 
+## WebMCP Origin Trial
+
+1. Registrer `https://lifehint.thr.dev` som førstepartsopprinnelse i Chrome-portalen. Bruk hele HTTPS-opprinnelsen uten sti eller jokertegn. Eieren logger inn og godkjenner vilkårene. [Registrer WebMCP Origin Trial](https://developer.chrome.com/origintrials/#/register_trial/4163014905550602241)
+2. Sett den utstedte verdien som `LIFEHINT_WEBMCP_ORIGIN_TRIAL_TOKEN` i Vercel Production og bygg på nytt etter godkjenning. Verdien sendes i `Origin-Trial`-headeren ved dokumentnavigasjon på `lifehint.thr.dev`. En tom variabel lar prøveordningen være av. En forhåndsvisning trenger en egen token utstedt for den opprinnelsen og en egen vertsregel.
+3. Etter publisering, kontroller at Chrome DevTools viser WebMCP-prøven som aktiv for det innloggede dokumentet, og hent bare verktøylista i Dot. For å avslutte prøveordningen, fjern variabelen og bygg på nytt. [Sjekk Origin Trial-status i Chrome DevTools](https://developer.chrome.com/docs/web-platform/origin-trial-troubleshooting/)
+
 ## Automatisk købehandling i skyen
 
 Supabase Cron kaller `POST /api/internal/worker` hvert minutt. Vercel-funksjonen bruker den eksisterende køarbeideren og behandler én jobb per kall. Planleggeren legger inn Garmin-synk hver tredje time for tilkoblede kontoer. Tidspunktet data blir tilgjengelig avhenger også av at enheten har lastet opp til Garmin.
