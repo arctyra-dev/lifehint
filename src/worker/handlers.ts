@@ -211,14 +211,14 @@ async function insights(job:ClaimedJob,signal:AbortSignal){
   });
 }
 
-interface WeatherLocation { id:string; stayId?:string; data:{latitude:number;longitude:number;timeZone:string;name?:string}; kind:EntryKind;entryIds:string[];startAt:string;endAt:string;windowSource:"explicit_entry"|"confirmed_stay";sleepWindow:TimeWindow|null }
+interface WeatherLocation { id:string; stayId?:string; data:{latitude:number;longitude:number;timeZone:string;name?:string}; kind:EntryKind;entryIds:string[];startAt:string;endAt:string;windowSource:"explicit_entry"|"confirmed_stay"|"default_place";sleepWindow:TimeWindow|null }
 async function weather(job:ClaimedJob,signal:AbortSignal){
   const locations=await withActiveJob(job,async tx=>{
     const profile=await profileTx(tx,job);
     const date=validDate(typeof job.payload.date==="string"?job.payload.date:localDate(new Date(),profile.time_zone));
     const kinds:EntryKind[]=job.payload.kind==="day"||job.payload.kind==="night"?[job.payload.kind]:["day","night"];
     // Freeze explicit versions. A current place is never substituted for an unknown historical version.
-    const entries=await tx`select e.id,e.kind,e.place_version_id,v.data from public.daily_entries e join public.place_versions v on v.user_id=e.user_id and v.id=e.place_version_id where e.user_id=${job.userId} and e.date=${date}`;
+    const entries=await tx`select e.id,e.kind,e.place_id,e.place_version_id,v.data from public.daily_entries e left join public.place_versions v on v.user_id=e.user_id and v.id=e.place_version_id where e.user_id=${job.userId} and e.date=${date}`;
     const stays=await tx`select s.*,v.data from public.stays s join public.place_versions v on v.user_id=s.user_id and v.id=s.place_version_id where s.user_id=${job.userId} and s.confirmed and (s.start_at at time zone (v.data->>'timeZone'))::date<=${date} and (s.end_at is null or (s.end_at at time zone (v.data->>'timeZone'))::date>=${dateOffset(date,-1)})`;
     const sessions=await tx`select * from public.sleep_sessions where user_id=${job.userId} and night_date=${date}`;
     const chosenSleep=selectCanonicalSleep(sessions.map(row=>({startAt:row.start_at?new Date(row.start_at).toISOString():null,endAt:row.end_at?new Date(row.end_at).toISOString():null,source:{...row.source,knownAt:new Date(row.known_at).toISOString()}})));
@@ -226,19 +226,28 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
     const result:WeatherLocation[]=[];
     for(const entry of entries){
       // An entry confirms date/location but no precise historical time window. Forecast only for today.
-      if(!kinds.includes(entry.kind)||date!==localDate(new Date(),entry.data.timeZone))continue;
+      if(!entry.data||!kinds.includes(entry.kind)||date!==localDate(new Date(),entry.data.timeZone))continue;
       result.push({id:entry.place_version_id,data:entry.data,kind:entry.kind,entryIds:[entry.id],...localDayWindow(date,entry.data.timeZone),windowSource:"explicit_entry",sleepWindow:null});
     }
     for(const stay of stays){
       if(!stay.end_at && date!==localDate(new Date(),stay.data.timeZone))continue;
       for(const kind of kinds){
         if(stay.kind!=="both"&&stay.kind!==kind)continue;
-        const [explicit]=await tx`select id,place_version_id from public.daily_entries where user_id=${job.userId} and date=${date} and place_id is not null and kind=${kind} limit 1`;
+        const explicit=entries.find(entry=>entry.kind===kind&&entry.place_id);
         if(kind!=="day"&&explicit&&explicit.place_version_id!==stay.place_version_id)continue;
         const stayBounds={startAt:new Date(stay.start_at).toISOString(),endAt:stay.end_at?new Date(stay.end_at).toISOString():null};
         const dayBounds=kind==="day"?dayStayWeatherWindow(date,stay.data.timeZone,stayBounds):null;
         const bounds=kind==="day"?(dayBounds?{window:dayBounds,sleepWindow:null}:null):stayWeatherWindow(date,kind,stay.data.timeZone,stayBounds,sleepWindow);
-        if(bounds)result.push({id:stay.place_version_id,stayId:stay.id,data:stay.data,kind,entryIds:explicit?.place_version_id===stay.place_version_id?[explicit.id]:[],...bounds.window,windowSource:"confirmed_stay",sleepWindow:bounds.sleepWindow});
+        if(bounds)result.push({id:stay.place_version_id,stayId:stay.id,data:stay.data,kind,entryIds:explicit&&explicit.place_version_id===stay.place_version_id?[explicit.id]:[],...bounds.window,windowSource:"confirmed_stay",sleepWindow:bounds.sleepWindow});
+      }
+    }
+    // A default is a forecast preference for today, never evidence of a past stay.
+    // Even an explicit unknown entry blocks the fallback for its own period.
+    const missing=kinds.filter(kind=>!entries.some(entry=>entry.kind===kind)&&!result.some(location=>location.kind===kind));
+    if(missing.length&&profile.default_place_id&&date===localDate(new Date(),profile.time_zone)){
+      const [place]=await tx`select v.id,v.data from public.places p join public.place_versions v on v.user_id=p.user_id and v.place_id=p.id and v.version=p.version where p.user_id=${job.userId} and p.id=${profile.default_place_id} and not p.archived`;
+      if(place&&date===localDate(new Date(),place.data.timeZone)){
+        for(const kind of missing)result.push({id:place.id,data:place.data,kind,entryIds:[],...localDayWindow(date,place.data.timeZone),windowSource:"default_place",sleepWindow:null});
       }
     }
     return {date,locations:result.filter(location=>location.windowSource!=="explicit_entry"||!result.some(other=>other.windowSource==="confirmed_stay"&&other.kind===location.kind&&other.id===location.id)).slice(0,8)};
@@ -246,12 +255,14 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
   // Freeze a complete-hour split for the whole job; repeated retrieval of unchanged
   // provider data within the hour does not manufacture another derived version.
   const summaryNow=new Date(Math.floor(Date.now()/3600000)*3600000).toISOString();
+  const forecasts=new Map<string,ForecastResult>();
   const prepared: {location:WeatherLocation;point:WeatherSnapshot;raw:unknown;isHistorical:boolean;temporalCoverage:number;snapshots:WeatherSnapshot[]}[]=[];
   for(const location of locations.locations){
     if(typeof location.data.latitude!=="number" || typeof location.data.longitude!=="number")continue;
     const coords={latitude:location.data.latitude,longitude:location.data.longitude};
     const isHistorical=locations.date<localDate(new Date(),location.data.timeZone)||(location.windowSource==="confirmed_stay"&&Date.parse(location.endAt)<=Date.now());
-    let snapshots:WeatherSnapshot[];let raw:unknown;let cache:ForecastResult|undefined;
+    if(isHistorical&&location.windowSource==="default_place")continue;
+    let snapshots:WeatherSnapshot[];let raw:unknown;
     if(isHistorical){
       if(!process.env.FROST_CLIENT_ID)continue;
       const endAt=new Date(Math.min(Date.parse(location.endAt),Date.now())).toISOString();
@@ -260,8 +271,13 @@ async function weather(job:ClaimedJob,signal:AbortSignal){
       const result=await fetchHistoricalWeather(coords,{startAt,endAt,timeZone:location.data.timeZone,includePrecipitationEnd:location.kind==="day"},process.env.FROST_CLIENT_ID,{signal:timeout(signal)});
       snapshots=result.snapshots;raw={raw:result.raw,stations:result.stations,availability:result.availability,attribution:result.attribution};
     }else{
-      const old=await withActiveJob(job,async tx=>{await profileTx(tx,job);const [row]=await tx`select data from public.raw_records where user_id=${job.userId} and source_provider='met' and external_id=${`forecast:${location.id}`} limit 1`;return row?.data as ForecastResult|undefined;});
-      cache=await fetchForecast(coords,{signal:timeout(signal),timeZone:location.data.timeZone,cached:old});snapshots=cache.snapshots;raw=cache;
+      let cache=forecasts.get(location.id);
+      if(!cache){
+        const old=await withActiveJob(job,async tx=>{await profileTx(tx,job);const [row]=await tx`select data from public.raw_records where user_id=${job.userId} and source_provider='met' and external_id=${`forecast:${location.id}`} limit 1`;return row?.data as ForecastResult|undefined;});
+        cache=await fetchForecast(coords,{signal:timeout(signal),timeZone:location.data.timeZone,cached:old});
+        forecasts.set(location.id,cache);
+      }
+      snapshots=cache.snapshots;raw=cache;
       if(location.kind==="day"&&process.env.FROST_CLIENT_ID&&location.startAt<summaryNow){
         const observed=await fetchHistoricalWeather(coords,{startAt:location.startAt,endAt:new Date(Math.min(Date.parse(location.endAt),Date.parse(summaryNow))).toISOString(),timeZone:location.data.timeZone,includePrecipitationEnd:true},process.env.FROST_CLIENT_ID,{signal:timeout(signal)});
         snapshots=[...snapshots,...observed.snapshots];

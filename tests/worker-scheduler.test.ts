@@ -1,6 +1,7 @@
 import { afterAll,beforeAll,describe,expect,it,vi } from "vitest";
 vi.mock("server-only",()=>({}));
 import { getDb } from "../src/server/db";
+import { enqueueJob } from "../src/server/queue";
 import { scheduleDueJobs,scheduledRequestId } from "../src/worker/scheduler";
 
 const testUrl=process.env.LIFEHINT_TEST_DATABASE_URL;
@@ -44,6 +45,10 @@ describe.skipIf(!testUrl)("three-hour Garmin scheduling in the isolated test dat
     expect(await db`select id from private.jobs where user_id=${demo} and provider='garmin'`).toHaveLength(0);
     // Weather/insight cadence remains separate from the Garmin three-hour slots.
     expect(await db`select id from private.jobs where user_id=${owner} and kind='sync_weather'`).toHaveLength(1);
+    await enqueueJob(owner,"sync_weather",{date:"2026-10-25",kind:"night"});
+    await scheduleDueJobs(new Date("2026-10-24T22:00:00Z")); // Local midnight, previous date still queued.
+    expect(await db`select payload->>'date' as date from private.jobs where user_id=${owner} and kind='sync_weather' and payload->>'kind' is null order by date`)
+      .toEqual([{date:"2026-10-24"},{date:"2026-10-25"}]);
   });
   it("coalesces a pending chain across slot boundaries and resumes the next day",async()=>{
     const db=getDb();await finishGarmin();const before=await db`select id from private.jobs where user_id=${owner} and kind='sync_garmin'`;

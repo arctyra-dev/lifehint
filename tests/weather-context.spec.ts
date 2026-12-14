@@ -26,6 +26,30 @@ async function fixture(page: Page, input: { weather: WeatherView | null; moon?: 
   });
 }
 
+test("today picks up delayed default weather without saving a place", async ({ page }) => {
+  await fixture(page, { weather: null, moon });
+  const writes: string[] = [];
+  let reads = 0;
+  await page.route("**/api/day?**", async route => {
+    const request = route.request();
+    if (request.method() !== "GET") writes.push(request.method());
+    const kind = new URL(request.url()).searchParams.get("kind");
+    if (kind !== "day") return route.fallback();
+    await route.fulfill({ json: { data: {
+      date, kind, entry: null, metrics: [], sleep: null, activities: [], events: [],
+      registrationContext: { source: "default", placeId: "synthetic", placeVersionId: "synthetic-v1", timeZone: profile.timeZone },
+      weather: ++reads > 1 ? weather : null,
+    } } });
+  });
+  await page.goto("/today");
+  const day = page.locator("#day");
+  await expect(day.getByRole("button", { name: "Faktor", exact: true })).toBeVisible();
+  await page.clock.fastForward(5000);
+  await day.getByText("Vær og omgivelser", { exact: true }).click();
+  await expect(day.getByText("1008,3 hPa", { exact: true })).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
 test("weather separates sea-level pressure, calculated lunar illumination and local reference date", async ({ page }) => {
   await fixture(page, { weather, moon });
   await page.goto("/today");

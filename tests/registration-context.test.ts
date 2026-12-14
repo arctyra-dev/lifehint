@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { getDb } from "../src/server/db";
-import { getDay, getHistory, saveEntry, undoEntry } from "../src/server/repository";
+import { getDay, getPersonalFactors, getHistory, saveEntry, undoEntry } from "../src/server/repository";
 import { savePlace } from "../src/server/places";
 import { createCapture,resolveCapture,undoCapture } from "../src/server/captures";
 import { assertTestDatabase } from "../scripts/local";
@@ -26,6 +26,21 @@ afterAll(async () => {
 const input = (date: string, placeId: string | null, extra = {}) => ({date,kind:"day" as const,note:"Independent synthetic journal",factors:[],symptoms:[],placeId,requestId:crypto.randomUUID(),rememberedLater:true,...extra});
 
 describe.skipIf(!url)("journal place and frozen timezone context", () => {
+  it("reuses custom names by owner and period without copying values or creating duplicate choices", async () => {
+    const factor = { code: "custom_first", label: "Syntetisk valg", value: "Bare denne dagen" };
+    for (const date of ["2026-03-01", "2026-03-02"]) {
+      await saveEntry(owner, input(date, null, { factors: [factor] }), "Europe/Oslo");
+    }
+    await saveEntry(owner, input("2026-03-03", null, { factors: [
+      { ...factor, code: "custom_second", label: " SYNTETISK VALG " },
+      { ...factor, code: "custom_duplicate", label: "Alkohol" },
+    ] }), "Europe/Oslo");
+    expect(await getPersonalFactors(owner, "day")).toEqual([
+      { code: factor.code, label: factor.label, group: "Egne", periods: ["day"] },
+    ]);
+    expect(await getPersonalFactors(other, "day")).toEqual([]);
+    expect(await getPersonalFactors(owner, "night")).toEqual([]);
+  });
   it("keeps batched history identical to day details across owners and daylight-saving changes", async () => {
     const dates = ["2026-10-24", "2026-10-25", "2026-10-26"];
     const db = getDb();

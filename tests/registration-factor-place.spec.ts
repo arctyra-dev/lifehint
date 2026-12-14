@@ -30,6 +30,7 @@ async function setup(page: Page, factors: FactorLog[] = [], symptoms: SymptomLog
       const kind = url.searchParams.get("kind")!;
       data = { date: url.searchParams.get("date"), kind, entry: entries.get(kind) ?? null, metrics: [], sleep: null, activities: [], weather: null, moon: null, events: [], registrationContext: { placeId: null, placeVersionId: null, timeZone: "Europe/Oslo", timeZoneSource: "profile", source: "unknown" }, stays: [{ id: "synthetic-old-stay", placeId, placeVersionId: versionId, startAt: "2026-10-21T18:00:00Z", endAt: "2026-10-22T10:00:00Z", kind: "night", confirmed: true, placeName: "Syntetisk historisk opphold", timeZone: "Europe/Oslo" }] };
       const createdDefault=places.find(place=>place.id===createdId&&place.isDefault);
+      Object.assign(data as object, { personalFactors: [{ code: "custom_synthetic", label: "Syntetisk hurtigvalg", group: "Egne", periods: [kind] }] });
       if(nightDefault&&createdDefault)Object.assign(data as object,{registrationContext:{placeId:createdDefault.id,placeVersionId:versionId,timeZone:'Europe/Oslo',timeZoneSource:'place',source:'default'}});
     }
     await route.fulfill({ json: { data }, headers: { "Cache-Control": "no-store" } });
@@ -38,6 +39,23 @@ async function setup(page: Page, factors: FactorLog[] = [], symptoms: SymptomLog
   await expect(page.locator("#night").getByRole("button", { name: /endre sted for natten$/ })).toBeVisible();
   return { writes, savedInputs, entries };
 }
+
+test("mobile night and day open on the title and reuse a personal factor without typing", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const { savedInputs } = await setup(page);
+  for (const kind of ["night", "day"]) {
+    await page.locator("#" + kind).getByRole("button", { name: "Faktor", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Mulige påvirkningsfaktorer" });
+    await expect(dialog.getByRole("heading", { name: "Mulige påvirkningsfaktorer" })).toBeFocused();
+    const choice = dialog.getByRole("button", { name: /^Syntetisk hurtigvalg/ });
+    await expect(choice).toBeInViewport();
+    await choice.click();
+    await dialog.getByRole("button", { name: "Lagre faktorer" }).click();
+    await expect.poll(() => savedInputs.find(input => input.kind === kind)?.factors).toEqual([
+      { code: "custom_synthetic", label: "Syntetisk hurtigvalg", value: true },
+    ]);
+  }
+});
 
 test("selecting multiple factors keeps an inline draft until one save", async ({ page }) => {
   const { savedInputs } = await setup(page);

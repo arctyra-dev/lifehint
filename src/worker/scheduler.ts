@@ -18,8 +18,13 @@ export async function scheduleDueJobs(now=new Date()):Promise<void>{
     const [insightPending]=await tx`select id from private.jobs where user_id=${profile.user_id} and kind='insights' and status in ('queued','running') and payload->>'date'=${date} limit 1`;
     if(!insightPending)await enqueueJobTx(tx,profile.user_id,"insights",{date},scheduledRequestId(profile.user_id,"insights",halfDay));
     if(profile.is_demo)return;
-    const [weatherPending]=await tx`select id from private.jobs where user_id=${profile.user_id} and kind='sync_weather' and status in ('queued','running') limit 1`;
-    if(!weatherPending)await enqueueJobTx(tx,profile.user_id,"sync_weather",{date},scheduledRequestId(profile.user_id,"sync_weather",halfDay));
+    const [weatherPending]=await tx`select id from private.jobs where user_id=${profile.user_id} and kind='sync_weather' and status in ('queued','running') and account_generation=${profile.account_generation} and payload->>'date'=${date} and payload->>'kind' is null limit 1`;
+    if(!weatherPending){
+      // Advance at local midnight even when the UTC half-day has not changed.
+      const localHour=Number(new Intl.DateTimeFormat("en-GB",{timeZone:profile.time_zone,hour:"2-digit",hourCycle:"h23"}).format(now));
+      const weatherSlot=`local:${date}:${localHour<12?"00":"12"}`;
+      await enqueueJobTx(tx,profile.user_id,"sync_weather",{date},scheduledRequestId(profile.user_id,"sync_weather",weatherSlot));
+    }
     const [connection]=await tx`select * from private.connections where user_id=${profile.user_id} and provider='garmin' and status='connected' for update`;
     if(!connection)return;
     const [pending]=await tx`select id from private.jobs where user_id=${profile.user_id} and provider='garmin' and kind='sync_garmin' and status in ('queued','running') limit 1`;

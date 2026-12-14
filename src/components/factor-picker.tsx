@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check, ChevronDown, CircleHelp, Minus, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -12,11 +12,12 @@ import { useDraftGuard } from "@/components/navigation-guard";
 import { jsonEqual } from "@/lib/json-equal";
 import styles from "./factor-picker.module.css";
 
-export function FactorPicker({ factors, onChange, kind = "day", definitions, onDraftChange }: {
+export function FactorPicker({ factors, onChange, kind = "day", definitions, personal = [], onDraftChange }: {
   factors: FactorLog[]; onChange: (factors: FactorLog[], commit?: boolean) => void; kind?: EntryKind;
-  definitions?: FactorDefinition[]; onDraftChange?: (dirty: boolean) => void;
+  definitions?: FactorDefinition[]; personal?: FactorDefinition[]; onDraftChange?: (dirty: boolean) => void;
 }) {
   const id = useId();
+  const title = useRef<HTMLHeadingElement>(null);
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<string | null>(null);
@@ -41,15 +42,16 @@ export function FactorPicker({ factors, onChange, kind = "day", definitions, onD
     setOpen(false); onDraftChange?.(false);
   }
   const query = search.trim().toLocaleLowerCase("nb");
-  const choices = definitions ? definitions.filter(item => !draft.some(selected => selected.code === item.code || selected.label.trim().toLocaleLowerCase("nb") === item.label.trim().toLocaleLowerCase("nb")) && item.label.toLocaleLowerCase("nb").includes(query)) : factorPickerChoices(kind, draft, search);
-  const custom = search.trim().length <= 120 && (definitions ? !!query && ![...definitions, ...draft].some(item => item.label.trim().toLocaleLowerCase("nb") === query) : canCreateCustomFactor(search, draft));
+  const choices = definitions ? definitions.filter(item => !draft.some(selected => selected.code === item.code || selected.label.trim().toLocaleLowerCase("nb") === item.label.trim().toLocaleLowerCase("nb")) && item.label.toLocaleLowerCase("nb").includes(query)) : factorPickerChoices(kind, draft, search, personal);
+  const custom = search.trim().length <= 120 && (definitions ? !!query && ![...definitions, ...draft].some(item => item.label.trim().toLocaleLowerCase("nb") === query) : canCreateCustomFactor(search, draft, personal));
   return <Field><div className={`factor-list ${styles.list}`}>
     {factors.map(factor => <Button key={factor.code} type="button" variant="secondary" size="sm" className={styles.badge} aria-label={`${factor.label}${factor.value === false ? " · nei" : factor.value === null ? " · ukjent" : typeof factor.value !== "boolean" ? ` · ${factor.value}` : ""}`} onClick={() => edit(factor.code)}>
       {factor.value === false ? <Minus/> : factor.value === null ? <CircleHelp/> : <Check/>}<span className={styles.badgeText}><span className={styles.badgeLabel}>{factor.label}</span>{typeof factor.value === "string" || typeof factor.value === "number" ? <span data-slot="factor-detail" className={styles.badgeDetail}>{factor.value}</span> : factor.value !== true && <span className={styles.badgeDetail}>{factor.value === false ? "Nei" : "Husker ikke"}</span>}</span>
     </Button>)}
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild><Button variant="outline" type="button" size="sm"><Plus/>Faktor</Button></DialogTrigger>
-      <DialogContent className={styles.picker}><DialogHeader><DialogTitle>Mulige påvirkningsfaktorer</DialogTitle><DialogDescription>Velg flere faktorer og legg til detaljer. Bekreft med «Lagre faktorer».</DialogDescription></DialogHeader>
+      <DialogContent className={styles.picker} onOpenAutoFocus={event => { event.preventDefault(); title.current?.focus(); }}>
+        <DialogHeader><DialogTitle ref={title} tabIndex={-1}>Mulige påvirkningsfaktorer</DialogTitle><DialogDescription>Velg flere faktorer og legg til detaljer. Bekreft med «Lagre faktorer».</DialogDescription></DialogHeader>
         <div className="flex min-w-0 items-center gap-2"><Search className="size-4 shrink-0" aria-hidden="true"/><Input aria-label="Søk etter faktor" maxLength={120} placeholder={kind === "night" ? "Oppvåkninger, toalettbesøk, soverom …" : "Søk etter faktor …"} value={search} onChange={event => setSearch(event.target.value)}/></div>
         <div className={styles.scroll}>
           {draft.length > 0 && <section aria-label="Valgte faktorer" className="flex min-w-0 flex-col gap-2"><h3 className="text-sm font-medium">Valgte faktorer</h3>{draft.map((factor, index) => <div key={factor.code} className={styles.selected}>

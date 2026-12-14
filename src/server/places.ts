@@ -5,6 +5,7 @@ import { getDb } from "./db";
 import { coordinateTimeZone } from "./place-search";
 import { HttpError } from "./validation";
 import { enqueueJobTx } from "./queue";
+import { localDate } from "../worker/policy";
 
 const patchSchema=placeInputSchema.partial().extend({archived:z.boolean().optional()}).strict();
 export type PlacePatch=z.infer<typeof patchSchema>;
@@ -40,8 +41,13 @@ export async function savePlace(userId:string,raw:PlacePatch,id?:string):Promise
     if(defaultPlaceId===row.id&&(archived||input.isDefault===false))defaultPlaceId=null;
     const defaultZone=defaultPlaceId===row.id?timeZone:profile.time_zone;
     await tx`update public.profiles set default_place_id=${defaultPlaceId},time_zone=${defaultZone},updated_at=now() where user_id=${userId}`;
+    const date=localDate(new Date(),defaultZone);
+    if(!profile.is_demo&&defaultPlaceId===row.id&&(changed||profile.default_place_id!==row.id)){
+      // A queued job resolves the latest preference. A running one may already have read the old version.
+      const [queued]=await tx`select id from private.jobs where user_id=${userId} and kind='sync_weather' and status='queued' and account_generation=${profile.account_generation} and payload->>'date'=${date} and payload->>'kind' is null limit 1`;
+      if(!queued)await enqueueJobTx(tx,userId,"sync_weather",{date,timeZone:defaultZone});
+    }
     if(defaultZone!==profile.time_zone){
-      const date=new Intl.DateTimeFormat("sv-SE",{timeZone:defaultZone}).format(new Date());
       await enqueueJobTx(tx,userId,"insights",{date,timeZone:defaultZone});
     }
     return placeView(row,defaultPlaceId);

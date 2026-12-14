@@ -43,7 +43,7 @@ export interface GarminHrvContext {
   status: "BALANCED" | "UNBALANCED" | "LOW" | "POOR" | null;
   baseline: { lower: number; upper: number } | null;
 }
-export interface DayView { date: LocalDate; kind: EntryKind; entry: DailyEntry | null; metrics: Metric[]; sleep: SleepSession | null; activities: Activity[]; weather: WeatherView | null; moon?: MoonView | null; events: HealthEvent[]; registrationContext?: RegistrationContext; stays?: Stay[]; garminHrv?: GarminHrvContext | null }
+export interface DayView { personalFactors?: FactorDefinition[]; date: LocalDate; kind: EntryKind; entry: DailyEntry | null; metrics: Metric[]; sleep: SleepSession | null; activities: Activity[]; weather: WeatherView | null; moon?: MoonView | null; events: HealthEvent[]; registrationContext?: RegistrationContext; stays?: Stay[]; garminHrv?: GarminHrvContext | null }
 export interface Insight { id: string; date: LocalDate; title: string; text: string; category: "observation" | "possible_relationship" | "insufficient_data"; metrics: Metric[]; sourceRefs: SourceRef[]; coverage: number; generatedAt: string; version: number; superseded: boolean; aiGenerated: boolean }
 export interface ConnectionView { id: string; provider: string; status: "connected" | "disconnected" | "expired" | "error"; lastSyncedAt: string | null; expiresAt: string | null; error: string | null }
 export interface JobView { id: string; kind: string; status: JobState; progress: number; message: string | null; createdAt: string; updatedAt: string }

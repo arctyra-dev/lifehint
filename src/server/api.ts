@@ -24,7 +24,7 @@ import { allowLocalOwnerBootstrap,createAuthClient,getAuthenticatedSession,requi
 import { isLocalSupabase } from "@/lib/auth-environment";
 import { getDb } from "./db";
 import { assertLocalDate,assertSameOrigin,HttpError,uuid } from "./validation";
-import { getDay,getHistory,getDayContext,getDashboard,getProfile,getConnections,getInsights,getInsight,getInsightVersions,saveEntry,undoEntry,placeView,eventView } from "./repository";
+import { getDay,getPersonalFactors,getHistory,getDayContext,getDashboard,getProfile,getConnections,getInsights,getInsight,getInsightVersions,saveEntry,undoEntry,placeView,eventView } from "./repository";
 import { enqueueJob,getJob } from "./queue";
 import { createCapture,getCapture,resolveCapture,undoCapture,deleteCapture,captureItemSchema } from "./captures";
 import { connectGarmin,disconnectGarmin } from "./connections";
@@ -128,7 +128,7 @@ async function dispatch(request:Request,path:string[]):Promise<Response>{
   if(route==="auth/mfa/verify"&&method==="POST"){const input=z.object({factorId:uuid,code:z.string().regex(/^\d{6}$/)}).strict().parse(await body(request));const {error}=await session.supabase.auth.mfa.challengeAndVerify(input);if(error)throw new HttpError(400,"MFA_INVALID_CODE","Koden stemmer ikke. Skriv inn en ny kode fra autentiseringsappen.");return ok({verified:true});}
   if(route==="dashboard"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDashboard(session.profile,date));}
   if(route==="day-context"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));assertLocalDate(date,timeZone);return ok(await getDayContext(userId,date));}
-  if(route==="day"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));const kind=z.enum(["day","night"]).parse(url.searchParams.get("kind")??"day");const day=await getDay(userId,date,kind);assertLocalDate(date,day.registrationContext?.timeZone??timeZone);return ok(day);}
+  if(route==="day"&&method==="GET"){const date=dateParam(url.searchParams.get("date"),today(timeZone));const kind=z.enum(["day","night"]).parse(url.searchParams.get("kind")??"day");const [day,personalFactors]=await Promise.all([getDay(userId,date,kind),getPersonalFactors(userId,kind)]);assertLocalDate(date,day.registrationContext?.timeZone??timeZone);return ok({...day,personalFactors});}
   if(route==="day"&&method==="PUT")return ok(await saveEntry(userId,entryInputSchema.strict().parse(await body(request)),timeZone));
   if(route==="day/undo"&&method==="POST"){const p=z.object({entryId:uuid,revision:z.number().int().positive(),requestId:uuid}).strict().parse(await body(request));await undoEntry(userId,p.entryId,p.revision,p.requestId);return ok({undone:true});}
   if(route==="history"&&method==="GET"){

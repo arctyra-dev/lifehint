@@ -10,6 +10,15 @@ import { buildContextInsights, type ContextObservation } from "../src/domain/con
 import type { Metric } from "../src/contracts";
 
 describe("period-specific factor suggestions", () => {
+  it("finds a personal suggestion before defaults and prevents duplicate creation", () => {
+    const personal = [{ code: "custom_synthetic", label: "Syntetisk tur", group: "Egne", periods: ["night" as const] }];
+    expect(factorPickerChoices("night", [], "", personal)[0]).toEqual(personal[0]);
+    expect(factorPickerChoices("night", [], "  SYNTETISK ", personal)).toEqual(personal);
+    expect(canCreateCustomFactor(" syntetisk TUR ", [], personal)).toBe(false);
+    const selected = [{ ...personal[0], value: true }];
+    expect(factorPickerChoices("night", selected, "syntetisk", personal)).toEqual([]);
+  });
+
   it("uses an empty optional detail as affirmative and preserves other historical metadata", () => {
     const original:FactorLog={code:"synthetic",label:"Syntetisk faktor",value:0,unit:"syntetisk enhet",time:"12:00"};
     expect(withFactorDetails(original,"")).toEqual({...original,value:true});

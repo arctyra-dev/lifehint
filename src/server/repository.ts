@@ -1,4 +1,5 @@
 import "server-only";
+import { personalFactorDefinitions } from "@/domain/factors";
 import { getReviewedWorkoutMappings } from "./workout-reconciliation";
 import type { LegacyClinicalSource } from "../domain/legacy-workouts";
 import { clinicalRecordView } from "./health-records";
@@ -214,6 +215,19 @@ export async function getHistory(userId: string, from: string, to: string, signa
   return readHistoryRange(from, span, (date, kind) => readDay(userId, date, kind, read), signal);
 }
 
+export async function getPersonalFactors(userId: string, kind: EntryKind) {
+  const db = getDb();
+  const rows = await db<{ code: string; label: string }[]>`
+    select f.code, f.data->>'label' as label
+    from public.factor_logs f
+    join public.daily_entries e on e.user_id=f.user_id and e.id=f.entry_id
+    where f.user_id=${userId} and e.kind=${kind} and starts_with(f.code, 'custom_')
+      and f.data->>'label' is not null
+    group by f.code, f.data->>'label'
+    order by count(*) desc, max(f.created_at) desc, f.code`;
+  return personalFactorDefinitions(rows, kind);
+}
+
 export function getDay(userId: string, date: string, kind: EntryKind) {
   return readDay(userId, date, kind);
 }
@@ -238,10 +252,14 @@ async function readDay(userId: string, date: string, kind: EntryKind, range?: Da
   const chosenSleep=selectCanonicalSleep(sleep.map(sleepView));
   const measuredWindow=kind==="night"&&chosenSleep?.startAt&&chosenSleep.endAt&&Date.parse(chosenSleep.endAt)>Date.parse(chosenSleep.startAt);
   const nightStart=measuredWindow?chosenSleep.startAt:null; const nightEnd=measuredWindow?chosenSleep.endAt:null;
+  const context=contextData.context;
+  const defaultVersion=!entry&&context.source==="default"&&date===localDate(new Date(),context.timeZone)
+    ?context.placeVersionId:null;
   // Daytime summaries may describe a partial stay. Night-to still requires the
   // measured sleep or the complete conservative evening/morning window.
   const weather=await db`select distinct on (w.place_version_id) w.* from public.weather_snapshots w where w.user_id=${userId} and w.date=${date} and (w.data->>'kind' is null or w.data->>'kind'=${kind}) and (
     w.place_version_id in (select e.place_version_id from public.daily_entries e where e.user_id=${userId} and e.date=${date} and e.kind=${kind})
+    or (w.place_version_id=${defaultVersion}::uuid and w.data->>'type'='forecast' and w.data->>'windowSource'='default_place')
     or ((${kind}='day' or not exists(select 1 from public.daily_entries e where e.user_id=${userId} and e.date=${date} and e.kind=${kind} and e.place_id is not null))
       and w.place_version_id in (
         select s.place_version_id from public.stays s join public.place_versions v on v.user_id=s.user_id and v.id=s.place_version_id
@@ -263,7 +281,7 @@ async function readDay(userId: string, date: string, kind: EntryKind, range?: Da
         const bounds=dayStayWeatherWindow(date,stay.time_zone,{startAt:iso(stay.start_at),endAt:stay.end_at?iso(stay.end_at):null});
         return !!bounds&&sameWindow(bounds,segment.timeWindow);
       }
-      return entry?.place_version_id===segment.placeVersionId&&sameWindow(localDayWindow(date,segment.timeZone??zone),segment.timeWindow);
+      return (entry?.place_version_id??defaultVersion)===segment.placeVersionId&&sameWindow(localDayWindow(date,segment.timeZone??zone),segment.timeWindow);
     }).map(segment=>date<localDate(new Date(),segment.timeZone??data.dailySummary!.timeZone??zone)?{...segment,forecast:null}:segment).filter(segment=>{
       // A MET parent remains a forecast point in storage, but its independent
       // measured summary is useful after midnight. Do not keep empty forecasts.

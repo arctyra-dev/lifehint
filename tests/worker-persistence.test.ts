@@ -7,7 +7,8 @@ import { persistGarminTx } from "../src/worker/persistence";
 import type { NormalizedSyncResult } from "../src/integrations/types";
 import { scheduleDueJobs } from "../src/worker/scheduler";
 import { localDate,localDayWindow } from "../src/worker/policy";
-import { saveEntry } from "../src/server/repository";
+import { getDay,saveEntry } from "../src/server/repository";
+import { savePlace } from "../src/server/places";
 
 const url=process.env.LIFEHINT_TEST_DATABASE_URL;
 if(url){const parsed=new URL(url);if(!["localhost","127.0.0.1","[::1]"].includes(parsed.hostname)||parsed.port!=="55332"||parsed.pathname!=="/postgres")throw new Error("Refusing non-LifeHint test database");}
@@ -15,7 +16,7 @@ const owner=crypto.randomUUID(),demo=crypto.randomUUID();
 let originalKey:string|undefined;
 beforeAll(async()=>{if(!url)return;process.env.DATABASE_URL=url;originalKey=process.env.OPENAI_API_KEY;process.env.OPENAI_API_KEY="synthetic-test-key";const db=getDb();await db`insert into auth.users(id,aud,role,email) values(${owner},'authenticated','authenticated',${owner+'@synthetic.test'}),(${demo},'authenticated','authenticated',${demo+'@synthetic.test'})`;await db`insert into public.profiles(user_id,is_demo,ai_consent,auto_log) values(${owner},false,true,true),(${demo},true,true,true)`;});
 afterAll(async()=>{vi.unstubAllGlobals();if(!url)return;if(originalKey===undefined)delete process.env.OPENAI_API_KEY;else process.env.OPENAI_API_KEY=originalKey;const db=getDb();const jobs=await db`select message_id from private.jobs where user_id in (${owner},${demo})`;for(const job of jobs)if(job.message_id)await db`select pgmq.delete('lifehint_jobs'::text,${job.message_id}::bigint)`;await db`delete from auth.users where id in (${owner},${demo})`;await db.end();});
-async function claimed(kind:string,payload:Record<string,unknown>,userId=owner):Promise<ClaimedJob>{const view=await enqueueJob(userId,kind,payload);return await getDb().begin(async tx=>{const token=crypto.randomUUID();const [job]=await tx`update private.jobs set status='running',attempts=attempts+1,lease_token=${token},lease_until=now()+interval '180 seconds' where user_id=${userId} and id=${view.id} returning *`;await tx`select pgmq.set_vt('lifehint_jobs'::text,${job.message_id}::bigint,180)`;return {id:job.id,userId:job.user_id,kind:job.kind,payload:job.payload,accountGeneration:job.account_generation,connectionGeneration:job.connection_generation,provider:job.provider,leaseToken:token,messageId:Number(job.message_id),attempts:job.attempts};}) as ClaimedJob;}
+async function claimed(kind:string,payload:Record<string,unknown>,userId=owner,queuedId?:string):Promise<ClaimedJob>{const view=queuedId?{id:queuedId}:await enqueueJob(userId,kind,payload);return await getDb().begin(async tx=>{const token=crypto.randomUUID();const [job]=await tx`update private.jobs set status='running',attempts=attempts+1,lease_token=${token},lease_until=now()+interval '180 seconds' where user_id=${userId} and id=${view.id} returning *`;await tx`select pgmq.set_vt('lifehint_jobs'::text,${job.message_id}::bigint,180)`;return {id:job.id,userId:job.user_id,kind:job.kind,payload:job.payload,accountGeneration:job.account_generation,connectionGeneration:job.connection_generation,provider:job.provider,leaseToken:token,messageId:Number(job.message_id),attempts:job.attempts};}) as ClaimedJob;}
 const complete=(job:ClaimedJob)=>completeJob(job);
 describe.skipIf(!url)("worker persisted binding",()=>{
   it("saves structured capture items with real UUID identities and grouped receipts",async()=>{
@@ -129,6 +130,41 @@ describe.skipIf(!url)("worker persisted binding",()=>{
     await Promise.all([scheduleDueJobs(new Date("2026-10-23T10:00:00Z")),scheduleDueJobs(new Date("2026-10-23T10:00:00Z"))]);
     const jobs=await getDb()`select kind,count(*)::int as count from private.jobs where user_id=${demo} and kind in ('cleanup','sync_garmin','sync_weather') group by kind`;
     expect(jobs).toEqual([{kind:"cleanup",count:1}]);
+  });
+  it("fetches today's default once for both periods without creating journal evidence",async()=>{
+    const db=getDb(),userId=crypto.randomUUID();
+    await db`insert into auth.users(id,aud,role,email) values(${userId},'authenticated','authenticated',${userId+'@synthetic.test'})`;
+    try {
+      await db`insert into public.profiles(user_id,is_demo) values(${userId},false)`;
+      const place=await savePlace(userId,{name:"Syntetisk standardsted",latitude:60,longitude:10,isDefault:true});
+      const date=localDate(new Date(),place.timeZone);
+      const [queued]=await db`select id from private.jobs where user_id=${userId} and kind='sync_weather' and payload->>'date'=${date}`;
+      expect(queued).toBeDefined();
+      const time=new Date(Math.floor(Date.now()/3600000)*3600000).toISOString();
+      const provider=vi.fn(async()=>Response.json({properties:{timeseries:[{time,data:{instant:{details:{air_temperature:11}}}}]}}));
+      vi.stubGlobal("fetch",provider);
+      const job=await claimed("sync_weather",{},userId,queued.id);
+      await handleJob(job,new AbortController().signal);await complete(job);
+      expect(provider).toHaveBeenCalledTimes(1);
+      const day=await getDay(userId,date,"day");
+      expect(day.weather?.dailySummary?.segments[0]).toMatchObject({placeName:place.name,forecast:{temperatureMin:11}});
+      expect((await getDay(userId,date,"night")).weather).toMatchObject({placeName:place.name,temperature:11});
+      expect(await db`select id from public.daily_entries where user_id=${userId}`).toHaveLength(0);
+      expect(await db`select entry_id from public.weather_links where user_id=${userId}`).toHaveLength(0);
+      await db`insert into public.daily_entries(user_id,date,kind) values(${userId},${date},'night')`;
+      expect((await getDay(userId,date,"night")).weather).toBeNull();
+      expect((await getDay(userId,date,"day")).weather).not.toBeNull();
+      const past=await claimed("sync_weather",{date:"2024-01-01"},userId);
+      await handleJob(past,new AbortController().signal);await complete(past);
+      expect(provider).toHaveBeenCalledTimes(1);
+      await savePlace(userId,{isDefault:false},place.id);
+      expect((await getDay(userId,date,"day")).weather).toBeNull();
+    }finally{
+      vi.unstubAllGlobals();
+      const jobs=await db`select message_id from private.jobs where user_id=${userId}`;
+      for(const job of jobs)if(job.message_id)await db`select pgmq.delete('lifehint_jobs'::text,${job.message_id}::bigint)`;
+      await db`delete from auth.users where id=${userId}`;
+    }
   });
   it("uses the frozen explicit location and persists weather idempotently with a private server cache",async()=>{
     const db=getDb(),date=localDate(new Date(),"Europe/Oslo");const day=localDayWindow(date,"Europe/Oslo");
